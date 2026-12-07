@@ -83,6 +83,7 @@ internal static class Launcher
                 {"FORMA_PARALLEL_DOCUMENTS", "1"},
                 {"NO_PROXY", "localhost,127.0.0.1"}
             };
+            if (test) environment["FORMA_BRIDGE_TEST_LOG"] = Path.Combine(data, "bridge-test.log");
             string portFile = Path.Combine(data, "bridge-port.txt");
             File.Delete(portFile);
             using (Process bridge = Start(Path.Combine("bridge", "bridge.exe"),
@@ -133,9 +134,9 @@ internal static class Launcher
                 if (test)
                 {
                     File.WriteAllText(Path.Combine(data, "smoke-test.json"), Request(url + "/api/ps", null, 1000));
-                    TestGui(data, environment);
                     TestTranslations(data, environment);
-                    TestDocuments(data, environment);
+                    try { TestDocuments(data, environment); }
+                    finally { TestGui(data, environment); }
                     return;
                 }
                 label.Text = "TranslateGemma 4B jest gotowa do tłumaczenia.";
@@ -165,7 +166,7 @@ internal static class Launcher
         if (File.Exists(path)) return;
         File.WriteAllText(path,
             "{\"version\":1,\"selected\":\"\",\"mode\":\"translation\",\"history\":[],\"navigation\":{}," +
-            "\"options\":{\"sourceLanguage\":\"en\",\"targetLanguage\":\"pl\",\"domain\":\"Ogólna tematyka\"," +
+            "\"options\":{\"sourceLanguage\":\"en\",\"targetLanguage\":\"pl\",\"domain\":\"Загальна тематика\"," +
             "\"review\":false,\"autoGlossary\":false}}", new UTF8Encoding(false));
     }
 
