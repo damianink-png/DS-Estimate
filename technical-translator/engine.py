@@ -113,6 +113,20 @@ def translate_segment(text, source, target, model):
     return translated
 
 
+def restore_numeric_notation(source, translated):
+    originals = VALUES.findall(source)
+    matches = list(VALUES.finditer(translated))
+
+    def equivalent(value):
+        return re.sub(r"\s+", "", value).replace(",", ".").replace("−", "-")
+
+    if list(map(equivalent, originals)) != [equivalent(match[0]) for match in matches]:
+        return translated
+    for original, match in reversed(list(zip(originals, matches, strict=True))):
+        translated = translated[:match.start()] + original + translated[match.end():]
+    return translated
+
+
 def checks(source, target):
     expected = VALUES.findall(source)
     actual = VALUES.findall(target)
@@ -154,14 +168,16 @@ def translate_file(path, source, target, model, database, progress, cancelled, m
                     return None
                 progress(f"Tłumaczenie {done + 1}/{count} · strona {number}")
                 key = hashlib.sha256(json.dumps(
-                    [1, model_digest, source, target, text], ensure_ascii=False
+                    [2, model_digest, source, target, text], ensure_ascii=False
                 ).encode("utf-8")).hexdigest()
                 row = cache.execute("SELECT text FROM translations WHERE key = ?", (key,)).fetchone() if model_digest else None
                 if row:
                     translated = row[0]
                     hits += 1
                 else:
-                    translated = translate_segment(text, source, target, model)
+                    translated = restore_numeric_notation(
+                        text, translate_segment(text, source, target, model)
+                    )
                     if model_digest and not checks(text, translated):
                         cache.execute("INSERT OR REPLACE INTO translations VALUES (?, ?)", (key, translated))
                         cache.commit()
