@@ -1,11 +1,13 @@
 """Local document extraction, translation and technical-value checks."""
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import shutil
 import subprocess
 import tempfile
+import sys
 import time
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
@@ -38,9 +40,12 @@ def read_document(path):
 
 
 def read_scan_pages(path, pages, source, progress, cancelled):
-    executable = shutil.which("tesseract")
+    root = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+    bundled = root / "tesseract" / "tesseract.exe"
+    executable = str(bundled) if bundled.is_file() else shutil.which("tesseract")
     if not executable:
         return pages
+    env = {**os.environ, "TESSDATA_PREFIX": str(bundled.parent / "tessdata")} if bundled.is_file() else None
     import pypdfium2
 
     language = {"en": "eng", "pl": "pol", "de": "deu"}[source]
@@ -63,7 +68,7 @@ def read_scan_pages(path, pages, source, progress, cancelled):
                 page.close()
             result = subprocess.run(
                 [executable, str(image), "stdout", "-l", language],
-                capture_output=True, encoding="utf-8", errors="replace", timeout=120,
+                capture_output=True, encoding="utf-8", errors="replace", timeout=120, env=env,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if result.returncode:

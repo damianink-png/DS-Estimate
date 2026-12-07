@@ -9,8 +9,8 @@ korzystać z osobno uruchomionej Ollamy na porcie 11434. Pamięć tłumaczeń je
 podfolderze data obok aplikacji.
 
 PDF z warstwą tekstową przechodzi przez odczyt tekstu z podziałem na strony.
-Opcja OCR rozpoznaje strony bez tekstu po wykryciu lokalnego Tesseracta w PATH
-i wymaga jego odpowiednich danych językowych. Tesseract nie jest częścią tej paczki.
+Opcja OCR rozpoznaje strony bez tekstu. Paczka zawiera Tesseract oraz dane dla
+polskiego, angielskiego i niemieckiego. Wersja uruchomiona z kodu szuka Tesseracta w PATH.
 Aplikacja pokazuje teksty obok siebie oraz zgłasza różnice sprawdzanych liczb,
 jednostek i oznaczeń. Eksport jest tekstowy. Odtwarzanie graficznej makiety PDF,
 tłumaczenie plików Office i kontrola znaczenia poleceń pozostają poza tym wydaniem.

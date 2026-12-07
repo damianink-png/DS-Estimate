@@ -71,7 +71,29 @@ jobs:
           curl.exe -fsSL 'https://raw.githubusercontent.com/ollama/ollama/v0.40.21/LICENSE' -o "$root/Ollama-LICENSE.txt"
           if ($LASTEXITCODE) { throw 'Ollama license download failed' }
           Copy-Item technical-translator/README.md "$root/README.md"
-      - name: Translate a two-page technical PDF using the packaged local model
+      - name: Bundle verified Windows Tesseract and language data
+        shell: pwsh
+        run: |
+          $asset = 'https://github.com/grebocheck/FormaTranslate/releases/download/v0.17.0/FormaTranslate-0.17.0-windows-x86_64-candidate.zip'
+          curl.exe -fsSL --retry 3 $asset -o ocr-source.zip
+          if ($LASTEXITCODE) { throw 'OCR archive download failed' }
+          if ((Get-FileHash ocr-source.zip).Hash -ne '1bd6bee6b39987e4b8c94454f83b572c2c26f8566381ea9ad647328c426c5ec7') { throw 'OCR archive SHA-256 mismatch' }
+          7z x ocr-source.zip -oocr-stage -y
+          if ($LASTEXITCODE) { throw 'OCR archive extraction failed' }
+          $exe = @(Get-ChildItem ocr-stage -Recurse -Filter tesseract.exe)
+          if ($exe.Count -ne 1) { throw 'Cannot identify portable Tesseract' }
+          Move-Item $exe[0].Directory.FullName dist/DS-Lingua/tesseract
+          $legal = @(Get-ChildItem ocr-stage -Recurse -Directory -Filter legal)
+          if ($legal.Count) {
+            Copy-Item $legal[0].FullName dist/DS-Lingua/OCR-upstream-notices -Recurse
+          }
+          Remove-Item ocr-stage,ocr-source.zip -Recurse -Force
+          $env:TESSDATA_PREFIX = (Resolve-Path dist/DS-Lingua/tesseract/tessdata).Path
+          $languages = & dist/DS-Lingua/tesseract/tesseract.exe --list-langs
+          if ($LASTEXITCODE -or 'eng' -notin $languages -or 'deu' -notin $languages -or 'pol' -notin $languages) {
+            throw 'OCR language data is missing'
+          }
+      - name: Translate a PDF with text pages and a scan using the packaged local model
         shell: pwsh
         run: |
           $root = (Resolve-Path dist/DS-Lingua).Path

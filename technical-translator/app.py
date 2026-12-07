@@ -214,14 +214,14 @@ def main():
                 available = models()
                 assert any(item["name"] == "translategemma:4b" for item in available)
                 result = translate_file(ROOT / "fixture.pdf", "en", "pl", "translategemma:4b",
-                                        ROOT / "data" / "memory.sqlite", lambda _: None, lambda: False)
+                                        ROOT / "data" / "memory.sqlite", lambda _: None, lambda: False, ocr=True)
                 pairs, missing, read, ocr, elapsed, hits = result
                 translations = [pair[2] for pair in pairs]
                 issues = [pair[3] for pair in pairs if pair[3]]
-                assert translations and not missing and not issues, (translations, missing, issues)
+                assert {pair[0] for pair in pairs} == {1, 2, 3} and not missing and not issues, (translations, missing, issues)
                 assert any("pomp" in value.casefold() for value in translations), translations
                 status.write_text(json.dumps({"text": translations, "read_seconds": read,
-                                              "translation_seconds": elapsed}, ensure_ascii=False), encoding="utf-8")
+                                              "ocr_seconds": ocr, "translation_seconds": elapsed}, ensure_ascii=False), encoding="utf-8")
             except Exception as error:
                 status.write_text(json.dumps({"error": str(error)}), encoding="utf-8")
                 raise SystemExit(1) from error

@@ -1,5 +1,9 @@
 """Generate a small PDF with a real text layer for the frozen executable."""
+import io
 import sys
+
+from PIL import Image, ImageDraw, ImageFont
+from pypdf import PdfReader
 
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
@@ -18,4 +22,10 @@ for label in ("Pump housing. Width: 12.5 mm.", "Pump shaft. Standard ISO 2768.")
     content = DecodedStreamObject()
     content.set_data(f"BT /F1 14 Tf 50 700 Td ({label}) Tj ET".encode("ascii"))
     page[NameObject("/Contents")] = writer._add_object(content)
+image = Image.new("RGB", (850, 330), "white")
+ImageDraw.Draw(image).text((40, 100), "Pump housing. Width: 12.5 mm.", fill="black",
+                           font=ImageFont.truetype("arial.ttf" if sys.platform == "win32" else "DejaVuSans.ttf", 46))
+scanned = io.BytesIO()
+image.save(scanned, format="PDF")
+writer.add_page(PdfReader(scanned).pages[0])
 writer.write(sys.argv[1])
