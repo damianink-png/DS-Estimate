@@ -19,35 +19,44 @@ CASES = (
 )
 
 
-def run_case(model, case, checked):
-    source, target, original, action = case
-    started = time.monotonic()
-    if checked:
-        output, notes = engine.translate_checked(original, source, target, model)
-    else:
-        output = engine.translate_segment(original, source, target, model)
-        notes = findings(original, output, source, target)
+def score(source, target, original, action, output, notes, seconds):
     return {
-        "pair": f"{source}-{target}", "seconds": round(time.monotonic() - started, 2),
+        "pair": f"{source}-{target}", "seconds": round(seconds, 2),
         "source": original, "output": output, "pattern_ok": bool(re.search(action, output, re.I)),
         "notes": notes,
     }
 
 
+def run_case(model, case):
+    source, target, original, action = case
+    started = time.monotonic()
+    try:
+        initial = engine.translate_segment(original, source, target, model)
+    except (OSError, ValueError) as error:
+        return {"source": original, "pair": f"{source}-{target}", "error": str(error)}
+    raw = score(*case, initial, findings(original, initial, source, target), time.monotonic() - started)
+    output, notes = engine.translate_checked(original, source, target, model, initial=initial)
+    checked = score(*case, output, notes, time.monotonic() - started)
+    return {"raw": raw, "checked": checked}
+
+
 def main():
     engine.LOCAL = "http://" + os.environ["OLLAMA_HOST"]
     report = {}
+    available = {item["name"] for item in engine.request("/api/tags")["models"]}
     for model in ("translategemma:4b", "qwen3:4b"):
+        if model not in available:
+            report[model] = [{"error": "Model unavailable"}]
+            continue
         engine.request("/api/generate", {"model": model, "keep_alive": "5m"})
-        results = []
+        results = report[model] = []
         for case in CASES:
-            raw = run_case(model, case, False)
-            checked = run_case(model, case, True)
-            results.append({"raw": raw, "checked": checked})
+            result = run_case(model, case)
+            print(model, json.dumps(result, ensure_ascii=True), flush=True)
+            results.append(result)
+            with open("benchmark.json", "w", encoding="utf-8") as file:
+                json.dump(report, file, ensure_ascii=False, indent=2)
         engine.request("/api/generate", {"model": model, "keep_alive": 0})
-        report[model] = results
-        with open("benchmark.json", "w", encoding="utf-8") as file:
-            json.dump(report, file, ensure_ascii=False, indent=2)
 
 
 if __name__ == "__main__":

@@ -142,7 +142,7 @@ def translate_segment(text, source, target, model, terms=(), notes=()):
     result = request("/api/chat", {
         "model": model, "messages": [{"role": "user", "content": prompt}],
         "stream": False, "keep_alive": "10m",
-        "options": {"temperature": 0, "num_predict": 2048},
+        "options": {"temperature": 0, "num_predict": max(128, min(2048, len(text) * 2))},
         **({"think": False} if model.split(":")[0] == "qwen3" else {}),
     })
     translated = result["message"]["content"].strip()
@@ -151,11 +151,13 @@ def translate_segment(text, source, target, model, terms=(), notes=()):
     return translated
 
 
-def translate_checked(text, source, target, model, terms=(), retry=True):
+def translate_checked(text, source, target, model, terms=(), retry=True, initial=None):
     exact = next((preferred for original, preferred in terms if text.strip().casefold() == original), None)
     if exact is not None:
         return exact, findings(text, exact, source, target, terms)
-    candidate = restore_numeric_notation(text, translate_segment(text, source, target, model, terms))
+    if initial is None:
+        initial = translate_segment(text, source, target, model, terms)
+    candidate = restore_numeric_notation(text, initial)
     notes = findings(text, candidate, source, target, terms)
     if not notes or not retry:
         return candidate, notes

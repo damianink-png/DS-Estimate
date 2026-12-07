@@ -20,6 +20,7 @@ class QualityTest(unittest.TestCase):
 
     def test_negation_and_wrong_maintenance_action(self):
         self.assertTrue(findings("Nie uruchamiaj maszyny.", "Start the machine.", "pl", "en"))
+        self.assertTrue(findings("Nie uruchamiaj. Odetnij zasilanie.", "Start. Do not disconnect power.", "pl", "en"))
         self.assertTrue(findings("Wymień uszkodzoną pompę.", "Identify the damaged pump.", "pl", "en"))
         self.assertFalse(findings("Wymień uszkodzoną pompę.", "Replace the damaged pump.", "pl", "en"))
 

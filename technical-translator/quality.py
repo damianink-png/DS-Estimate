@@ -131,10 +131,16 @@ def findings(source, translated, src, dst, terms=()):
         notes.append(f"Wartości lub kolejność · źródło: {', '.join(expected)} · wynik: {', '.join(actual)}")
     if len(source.strip()) > 20 and source.strip().casefold() == translated.strip().casefold():
         notes.append("Fragment pozostał w języku źródłowym lub zawiera wyłącznie nazwy własne.")
+    boundary = re.compile(r"(?<=[.!?])\s+(?=[^\W\d_])", re.UNICODE)
+    original_sentences = boundary.split(source.strip())
+    translated_sentences = boundary.split(translated.strip())
+    if len(original_sentences) != len(translated_sentences):
+        original_sentences, translated_sentences = [source], [translated]
     for name, patterns in SIGNALS.items():
         counts = [
-            len(re.findall(r"\b(?:" + patterns[language] + r")\b", value, re.IGNORECASE))
-            for value, language in ((source, src), (translated, dst))
+            [len(re.findall(r"\b(?:" + patterns[language] + r")\b", sentence, re.IGNORECASE))
+             for sentence in sentences]
+            for sentences, language in ((original_sentences, src), (translated_sentences, dst))
         ]
         if counts[0] != counts[1]:
             notes.append(f"Sprawdź, czy zachowano sens polecenia · {name}.")
