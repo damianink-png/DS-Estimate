@@ -41,6 +41,7 @@ jobs:
           Move-Item $exe[0].Directory.FullName portable
           7z x ollama.zip -oportable/engine -y
           if ($LASTEXITCODE -ne 0) { throw 'Cannot extract Ollama' }
+          Remove-Item forma.zip,ollama.zip
           if (!(Test-Path portable/engine/ollama.exe)) { throw 'Unexpected Ollama archive structure' }
           New-Item portable/notices -ItemType Directory -Force | Out-Null
           $engine | Select-Object name,digest,browser_download_url | ConvertTo-Json | Set-Content portable/notices/ollama-release.json
@@ -79,7 +80,7 @@ jobs:
           $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
           $source = (Resolve-Path 'formatranslate-portable\Launcher.cs').Path
           $target = Join-Path (Resolve-Path portable) FormaTranslate.exe
-          & $csc /nologo /target:winexe /platform:x64 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$target" $source
+          & $csc /nologo /codepage:65001 /target:winexe /platform:x64 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$target" $source
           if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
       - name: Freeze the translation adapter
         shell: pwsh
@@ -104,12 +105,45 @@ jobs:
           $loaded = Get-Content '.\Forma test przeniesiony\data\smoke-test.json' -Raw | ConvertFrom-Json
           $loaded | ConvertTo-Json -Depth 10
           if (@($loaded.models | Where-Object name -eq 'translategemma:4b').Count -ne 1) { throw 'Model is not loaded' }
+      - name: Create the portable ZIP after successful translation tests
+        shell: pwsh
+        run: |
+          $folder = 'Forma test przeniesiony'
+          Copy-Item "$folder/data/smoke-test.json","$folder/data/translation-tests.log" .
+          Remove-Item "$folder/data" -Recurse -Force
+          Copy-Item 'formatranslate-portable/Launcher.cs','formatranslate-portable/translation_bridge.py' "$folder/notices"
+          @'
+          Upstream FormaTranslate v0.17.0 corresponding sources and notices:
+          https://github.com/grebocheck/FormaTranslate/releases/tag/v0.17.0
+          The Windows candidate uses the Sources, Sources-QtPDF and Sources-WindowsLinux archives.
+          Ollama source revision and archive SHA-256 are in ollama-release.json.
+          TranslateGemma weights are distributed under the Gemma Terms of Use.
+          Copyright 2026 Google LLC. Use of these model weights is subject to the Gemma Terms of Use.
+          https://ai.google.dev/gemma/terms
+          https://ai.google.dev/gemma/prohibited_use_policy
+          '@ | Set-Content "$folder/notices/SOURCES-AND-ATTRIBUTION.txt"
+          $archive = Join-Path $PWD 'FormaTranslate-Portable-4B-Windows-x64.zip'
+          Push-Location $folder
+          try {
+            7z a -tzip -mx=1 $archive '.\*'
+            if ($LASTEXITCODE -ne 0) { throw 'ZIP creation failed' }
+          } finally { Pop-Location }
+          Get-Item $archive | Select-Object Name,Length
+          Get-FileHash $archive -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FormaTranslate-Portable-4B-Windows-x64
+          path: FormaTranslate-Portable-4B-Windows-x64.zip
+          compression-level: 0
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: FormaTranslate-build-diagnostics
           path: |
             ollama-build.log
+            smoke-test.json
+            translation-tests.log
             model-template.txt
             **/FormaTranslate-error.log
             **/smoke-test.json
