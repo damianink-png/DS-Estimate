@@ -9,7 +9,7 @@ permissions:
 jobs:
   portable:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -89,14 +89,29 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot install the build tools' }
           python -m PyInstaller --onedir --name bridge --distpath portable formatranslate-portable/translation_bridge.py
           if ($LASTEXITCODE -ne 0) { throw 'Cannot freeze the local adapter' }
-      - name: Test model loading and translation from a relocated folder
+      - name: Generate the technical PDF, drawing and scan fixtures
+        shell: pwsh
+        run: |
+          python -m pip install reportlab==4.4.0 Pillow==11.3.0 pypdf==6.0.0
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot install fixture tools' }
+          python formatranslate-portable/make_fixtures.py portable/ci-fixtures
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot generate fixtures' }
+      - name: Test the relocated application with outbound network blocked
         shell: pwsh
         run: |
           Move-Item portable 'Forma test przeniesiony'
-          $process = Start-Process '.\Forma test przeniesiony\FormaTranslate.exe' -ArgumentList '--smoke-test' -PassThru
-          if (!$process.WaitForExit(1500000)) {
-            Stop-Process -Id $process.Id -Force
-            throw 'Launcher timed out'
+          $group = "FormaTranslate-test-$env:GITHUB_RUN_ID"
+          try {
+            foreach ($exe in Get-ChildItem 'Forma test przeniesiony' -Recurse -Filter '*.exe') {
+              New-NetFirewallRule -DisplayName $exe.Name -Group $group -Program $exe.FullName -Direction Outbound -Action Block -RemoteAddress '0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::/0' | Out-Null
+            }
+            $process = Start-Process '.\Forma test przeniesiony\FormaTranslate.exe' -ArgumentList '--smoke-test' -PassThru
+            if (!$process.WaitForExit(3000000)) {
+              Stop-Process -Id $process.Id -Force
+              throw 'Launcher timed out'
+            }
+          } finally {
+            Remove-NetFirewallRule -Group $group -ErrorAction SilentlyContinue
           }
           if ($process.ExitCode -ne 0) {
             Get-Content '.\Forma test przeniesiony\FormaTranslate-error.log'
@@ -105,12 +120,14 @@ jobs:
           $loaded = Get-Content '.\Forma test przeniesiony\data\smoke-test.json' -Raw | ConvertFrom-Json
           $loaded | ConvertTo-Json -Depth 10
           if (@($loaded.models | Where-Object name -eq 'translategemma:4b').Count -ne 1) { throw 'Model is not loaded' }
+          python formatranslate-portable/make_fixtures.py --verify 'Forma test przeniesiony'
+          if ($LASTEXITCODE -ne 0) { throw 'Translated document validation failed' }
       - name: Create the portable ZIP after successful translation tests
         shell: pwsh
         run: |
           $folder = 'Forma test przeniesiony'
           Copy-Item "$folder/data/smoke-test.json","$folder/data/translation-tests.log" .
-          Remove-Item "$folder/data" -Recurse -Force
+          Remove-Item "$folder/data","$folder/ci-fixtures" -Recurse -Force
           Copy-Item 'formatranslate-portable/Launcher.cs','formatranslate-portable/translation_bridge.py' "$folder/notices"
           @'
           Upstream FormaTranslate v0.17.0 corresponding sources and notices:
