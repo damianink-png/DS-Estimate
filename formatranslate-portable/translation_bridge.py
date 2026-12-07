@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -45,6 +46,35 @@ def translate(engine, source, target, text):
     return content
 
 
+def chat_response(content):
+    return {
+        "id": "forma-local", "object": "chat.completion", "model": MODEL,
+        "choices": [{"index": 0, "finish_reason": "stop",
+                     "message": {"role": "assistant", "content": content}}],
+    }
+
+
+def pdf_completion(engine, messages, text):
+    # BabelDOC 0.7.1 batch and classic wire formats.
+    header, separator, items = text.partition("\n\n## Here is the input:\n\n")
+    if separator:
+        target = re.search(r"^4\. Translate ALL human-readable content into (en|de|pl)\.$",
+                           header, flags=re.MULTILINE)
+        if target:
+            entries = json.loads(items)
+            translated = [
+                {"id": item["id"], "output": translate(engine, "auto", target[1], item["input"])}
+                for item in entries
+            ]
+            return chat_response(json.dumps(translated, ensure_ascii=False))
+    if messages[0] == {"role": "system", "content": "You are a professional,authentic machine translation engine."}:
+        header, separator, source_text = text.partition("Input:\n\n")
+        target = re.match(r";; Treat next line as plain text input and translate it into (en|de|pl),", header)
+        if separator and target:
+            return chat_response(translate(engine, "auto", target[1], source_text))
+    return None
+
+
 def completion(engine, body):
     messages = body["messages"]
     if body.get("stream") or body.get("model") != MODEL:
@@ -62,11 +92,10 @@ def completion(engine, body):
                 engine, job["source_language"], job["target_language"], item["text"]
             )} for item in job["segments"]
         ]}
-        return {
-            "id": "forma-local", "object": "chat.completion", "model": MODEL,
-            "choices": [{"index": 0, "finish_reason": "stop",
-                         "message": {"role": "assistant", "content": json.dumps(result, ensure_ascii=False)}}],
-        }
+        return chat_response(json.dumps(result, ensure_ascii=False))
+    pdf = pdf_completion(engine, messages, last["content"])
+    if pdf is not None:
+        return pdf
     # Keep upstream compatibility requests available on the local endpoint.
     return model_request(engine, "/v1/chat/completions", body)
 
