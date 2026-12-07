@@ -2,8 +2,11 @@
 
 import argparse
 from pathlib import Path
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 from PIL import Image, ImageDraw, ImageFont
+from pypdf import PdfReader
 from reportlab.lib import colors
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
@@ -61,6 +64,39 @@ def scan(path):
     width, height = pdf._pagesize
     pdf.drawImage(ImageReader(image), 0, 0, width, height)
     pdf.save()
+
+
+def verify(folder):
+    expected = {
+        "technical": ("12.5 mm", "±0.1 mm", "ISO 2768", "DIN 6885"),
+        "drawing": ("120 mm", "±0.1 mm", "S355", "ISO 2768"),
+        "scan": ("12.5 mm", "±0.1 mm", "ISO 2768"),
+    }
+    for name, tokens in expected.items():
+        extension = "docx" if name == "scan" else "pdf"
+        outputs = list((folder / "data" / name).rglob(f"*.{extension}"))
+        if len(outputs) != 1:
+            raise ValueError(f"{name}: expected one {extension}, found {len(outputs)}")
+        if extension == "docx":
+            with ZipFile(outputs[0]) as archive:
+                document = ElementTree.fromstring(archive.read("word/document.xml"))
+                text = " ".join(node.text or "" for node in document.findall(
+                    ".//{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"))
+        else:
+            original = PdfReader(folder / "ci-fixtures" / f"{name}.pdf")
+            translated = PdfReader(outputs[0])
+            if len(original.pages) != len(translated.pages):
+                raise ValueError(f"{name}: page count changed")
+            for source, target in zip(original.pages, translated.pages, strict=True):
+                if (abs(source.mediabox.width - target.mediabox.width) > 1 or
+                        abs(source.mediabox.height - target.mediabox.height) > 1):
+                    raise ValueError(f"{name}: page size changed")
+            text = " ".join(page.extract_text() for page in translated.pages)
+        normalized = " ".join(text.split())
+        missing = [token for token in tokens if token not in normalized]
+        if missing or "pomp" not in normalized.casefold():
+            raise ValueError(f"{name}: missing protected tokens {missing} or Polish pump terminology")
+        print(f"{name}: {extension}, protected text and Polish terminology verified")
 
 
 def main():
