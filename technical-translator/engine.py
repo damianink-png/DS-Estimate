@@ -2,26 +2,47 @@
 import hashlib
 import json
 import os
-import re
+import textwrap
 import sqlite3
 import shutil
 import subprocess
 import tempfile
 import sys
 import time
+from contextlib import closing
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 from pypdf import PdfReader
 
-LANGUAGES = {"pl": "Polish", "en": "English", "de": "German"}
+from quality import (LANGUAGES, findings, instruction_retry, protect_terms, relevant_terms,
+                     restore_numeric_notation, restore_terms)
+
 LOCAL = "http://127.0.0.1:11434"
 CLIENT = build_opener(ProxyHandler({}))
-VALUES = re.compile(
-    r"\b(?:ISO|EN|DIN)\s+(?:(?:ISO|EN)\s+)?\d+(?:[-:]\d+)*"
-    r"|\b[A-Z]{1,6}\d{2,}[A-Z0-9-]*\b"
-    r"|[⌀Ø±+−-]?\d+(?:[.,]\d+)*(?:[ \u00a0]*(?:MPa|kPa|Pa|mm|cm|kg|kN|Hz|rpm|bar|°C|kW|Nm|N·m|m|N|W|V|A|%)(?!\w))?"
-)
+
+
+@dataclass
+class Segment:
+    page: int
+    original: str
+    translation: str
+    notes: tuple
+    approved: bool = False
+
+
+@dataclass
+class TranslationResult:
+    segments: list
+    missing: list
+    read_seconds: float
+    ocr_seconds: float
+    translation_seconds: float
+    hits: int
+    source: str
+    target: str
+    glossary: tuple = field(default_factory=tuple)
 
 
 def request(route, payload=None):
@@ -83,6 +104,12 @@ def segments(page):
     lines = []
     size = 0
     for line in page.strip().splitlines():
+        if len(line) > 1600:
+            if lines:
+                chunks.append("\n".join(lines))
+                lines, size = [], 0
+            chunks.extend(textwrap.wrap(line, width=1600, replace_whitespace=False))
+            continue
         if lines and size + len(line) > 1600:
             chunks.append("\n".join(lines))
             lines, size = [], 0
@@ -93,7 +120,7 @@ def segments(page):
     return chunks
 
 
-def translate_segment(text, source, target, model):
+def translate_segment(text, source, target, model, terms=(), notes=()):
     if model.split(":")[0] == "translategemma":
         prompt = (
             f"You are a professional {LANGUAGES[source]} ({source}) to {LANGUAGES[target]} ({target}) translator. "
@@ -106,11 +133,17 @@ def translate_segment(text, source, target, model):
         prompt = (
             f"Translate the text below from {LANGUAGES[source]} into {LANGUAGES[target]}. "
             "Return only the translation. Preserve technical instructions, numeric values, "
-            f"units, tolerances, material and standards identifiers.\n\n{text}"
+            "units, tolerances, material and standards identifiers. A maintenance instruction "
+            "to replace a physical part means removing it and fitting another part.\n"
+            + ("Terminology: " + json.dumps(terms, ensure_ascii=False) + "\n" if terms else "")
+            + ("Check especially: " + " ".join(notes) + "\n" if notes else "")
+            + f"\n{text}"
         )
     result = request("/api/chat", {
         "model": model, "messages": [{"role": "user", "content": prompt}],
-        "stream": False, "keep_alive": "10m", "options": {"temperature": 0},
+        "stream": False, "keep_alive": "10m",
+        "options": {"temperature": 0, "num_predict": 2048},
+        **({"think": False} if model.split(":")[0] == "qwen3" else {}),
     })
     translated = result["message"]["content"].strip()
     if not translated or result.get("done_reason") == "length":
@@ -118,29 +151,55 @@ def translate_segment(text, source, target, model):
     return translated
 
 
-def restore_numeric_notation(source, translated):
-    originals = VALUES.findall(source)
-    matches = list(VALUES.finditer(translated))
+def translate_checked(text, source, target, model, terms=(), retry=True):
+    exact = next((preferred for original, preferred in terms if text.strip().casefold() == original), None)
+    if exact is not None:
+        return exact, findings(text, exact, source, target, terms)
+    candidate = restore_numeric_notation(text, translate_segment(text, source, target, model, terms))
+    notes = findings(text, candidate, source, target, terms)
+    if not notes or not retry:
+        return candidate, notes
+    revised = instruction_retry(text, source, notes)
+    protected, markers = protect_terms(revised, terms) if any("ze słownika" in note for note in notes) else (revised, {})
+    if protected == text and model.split(":")[0] == "translategemma":
+        return candidate, notes
+    try:
+        retry_text = translate_segment(protected, source, target, model, terms, notes)
+        restored = restore_terms(retry_text, markers)
+        if restored is None:
+            return candidate, notes
+        alternative = restore_numeric_notation(text, restored)
+    except (OSError, ValueError):
+        return candidate, notes
+    alternative_notes = findings(text, alternative, source, target, terms)
+    if set(alternative_notes) < set(notes):
+        return alternative, alternative_notes
+    return candidate, notes
 
-    def equivalent(value):
-        return re.sub(r"\s+", "", value).replace(",", ".").replace("−", "-")
 
-    if list(map(equivalent, originals)) != [equivalent(match[0]) for match in matches]:
-        return translated
-    for original, match in reversed(list(zip(originals, matches, strict=True))):
-        translated = translated[:match.start()] + original + translated[match.end():]
-    return translated
-
-
-def checks(source, target):
-    expected = VALUES.findall(source)
-    actual = VALUES.findall(target)
-    return (expected, actual) if expected != actual else None
+def memory_connection(database):
+    database.parent.mkdir(parents=True, exist_ok=True)
+    cache = sqlite3.connect(database)
+    cache.execute("CREATE TABLE IF NOT EXISTS translations (key TEXT PRIMARY KEY, text TEXT NOT NULL)")
+    cache.execute("""CREATE TABLE IF NOT EXISTS approved (
+        source_language TEXT, target_language TEXT, original TEXT, translation TEXT,
+        PRIMARY KEY (source_language, target_language, original)
+    )""")
+    return cache
 
 
-def translate_file(path, source, target, model, database, progress, cancelled, model_digest=None, ocr=False):
+def approve(database, source, target, original, translation):
+    with closing(memory_connection(database)) as cache, cache:
+        cache.execute("INSERT OR REPLACE INTO approved VALUES (?, ?, ?, ?)",
+                      (source, target, original, translation))
+
+
+def translate_file(path, source, target, model, database, progress, cancelled,
+                   model_digest=None, ocr=False, glossary=(), retry=True):
     if source == target or source not in LANGUAGES or target not in LANGUAGES:
         raise ValueError("Wybierz dwa różne języki.")
+    if model.endswith(":cloud"):
+        raise ValueError("Wybierz model z wagami zapisanymi lokalnie.")
     started = time.monotonic()
     progress("Odczyt dokumentu")
     pages = read_document(path)
@@ -154,40 +213,37 @@ def translate_file(path, source, target, model, database, progress, cancelled, m
     missing = [i for i, page in enumerate(pages, 1) if not page.strip()]
     if len(missing) == len(pages):
         raise ValueError("Dokument nie ma warstwy tekstowej. Skan wymaga OCR.")
-    if model.endswith(":cloud"):
-        raise ValueError("Wybierz model z wagami zapisanymi lokalnie.")
     if model_digest is None:
         models = request("/api/tags").get("models", [])
-        model_digest = next((item.get("digest") for item in models if item["name"] == model), None)
-    pairs = []
-    hits = 0
-    count = sum(len(segments(page)) for page in pages)
+        model_digest = next((item.get("digest") for item in models if item["name"] == model and not item.get("remote_host")), None)
+    chunks = [(page, text) for page, content in enumerate(pages, 1) for text in segments(content)]
+    result = TranslationResult([], missing, read_time, ocr_time, 0, 0, source, target, glossary)
     started = time.monotonic()
-    database.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(database) as cache:
-        cache.execute("CREATE TABLE IF NOT EXISTS translations (key TEXT PRIMARY KEY, text TEXT NOT NULL)")
-        done = 0
-        for number, page in enumerate(pages, 1):
-            for text in segments(page):
-                if cancelled():
-                    return None
-                progress(f"Tłumaczenie {done + 1}/{count} · strona {number}")
-                key = hashlib.sha256(json.dumps(
-                    [2, model_digest, source, target, text], ensure_ascii=False
-                ).encode("utf-8")).hexdigest()
-                row = cache.execute("SELECT text FROM translations WHERE key = ?", (key,)).fetchone() if model_digest else None
-                if row:
-                    translated = row[0]
-                    hits += 1
-                else:
-                    translated = restore_numeric_notation(
-                        text, translate_segment(text, source, target, model)
-                    )
-                    if model_digest and not checks(text, translated):
-                        cache.execute("INSERT OR REPLACE INTO translations VALUES (?, ?)", (key, translated))
-                        cache.commit()
-                pairs.append((number, text, translated, checks(text, translated)))
-                done += 1
+    with closing(memory_connection(database)) as cache, cache:
+        for index, (page, text) in enumerate(chunks, 1):
+            if cancelled():
+                return None
+            progress(f"Tłumaczenie {index}/{len(chunks)} · strona {page}")
+            terms = relevant_terms(text, glossary)
+            approval = cache.execute(
+                "SELECT translation FROM approved WHERE source_language = ? AND target_language = ? AND original = ?",
+                (source, target, text),
+            ).fetchone()
+            key = hashlib.sha256(json.dumps(
+                [3, model, model_digest, source, target, text, terms, retry], ensure_ascii=False
+            ).encode("utf-8")).hexdigest()
+            cached = cache.execute("SELECT text FROM translations WHERE key = ?", (key,)).fetchone() if model_digest else None
+            if approval or cached:
+                translated = (approval or cached)[0]
+                notes = findings(text, translated, source, target, terms)
+                result.hits += 1
+            else:
+                translated, notes = translate_checked(text, source, target, model, terms, retry)
+                if model_digest and not notes:
+                    cache.execute("INSERT OR REPLACE INTO translations VALUES (?, ?)", (key, translated))
+                    cache.commit()
+            result.segments.append(Segment(page, text, translated, notes, bool(approval)))
     if cancelled():
         return None
-    return pairs, missing, read_time, ocr_time, time.monotonic() - started, hits
+    result.translation_seconds = time.monotonic() - started
+    return result

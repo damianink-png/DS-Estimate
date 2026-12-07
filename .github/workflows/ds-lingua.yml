@@ -23,6 +23,8 @@ jobs:
         run: |
           python -m pip install -r technical-translator/requirements.txt pyinstaller==6.22.3
           if ($LASTEXITCODE) { throw 'Dependency installation failed' }
+          python -m unittest discover -s technical-translator -p 'test_*.py'
+          if ($LASTEXITCODE) { throw 'Quality regression tests failed' }
           python -m PyInstaller --noconfirm --onedir --windowed --name 'DS-Lingua' --collect-all pypdfium2_raw technical-translator/app.py
           if ($LASTEXITCODE) { throw 'Desktop build failed' }
           python technical-translator/make_smoke_pdf.py dist/DS-Lingua/fixture.pdf
@@ -58,19 +60,19 @@ jobs:
             if ($model.digest -ne 'c49d986b0764f5881c476eb21435bb62b7abc62347aab3d4a6071e811be510a1') { throw 'Model digest mismatch' }
             & $exe show translategemma:4b --license | Set-Content "$root/TranslateGemma-LICENSE.txt"
             if ($LASTEXITCODE) { throw 'Model license retrieval failed' }
-            & $exe pull qwen2.5:1.5b
+            & $exe pull qwen3:4b
             if ($LASTEXITCODE) { throw 'Comparison model download failed' }
             python technical-translator/benchmark.py
             if ($LASTEXITCODE) { throw 'Local model comparison failed' }
             Get-Content benchmark.json
-            & $exe rm qwen2.5:1.5b
+            & $exe rm qwen3:4b
             if ($LASTEXITCODE) { throw 'Comparison model cleanup failed' }
           } finally {
             if (!$server.HasExited) { taskkill.exe /PID $server.Id /T /F }
           }
           curl.exe -fsSL 'https://raw.githubusercontent.com/ollama/ollama/v0.40.21/LICENSE' -o "$root/Ollama-LICENSE.txt"
           if ($LASTEXITCODE) { throw 'Ollama license download failed' }
-          Copy-Item technical-translator/README.md "$root/README.md"
+          Copy-Item technical-translator/README.md,technical-translator/glossary-example.csv "$root"
       - name: Bundle verified Windows Tesseract and language data
         shell: pwsh
         run: |
@@ -96,16 +98,33 @@ jobs:
       - name: Translate a PDF with text pages and a scan using the packaged local model
         shell: pwsh
         run: |
-          $root = (Resolve-Path dist/DS-Lingua).Path
-          $process = Start-Process "$root/DS-Lingua.exe" -PassThru -ArgumentList --translate-smoke-test
-          if (!$process.WaitForExit(360000)) {
-            taskkill.exe /PID $process.Id /T /F
-            throw 'PDF smoke test timed out'
+          Move-Item dist/DS-Lingua 'dist/DS Lingua test'
+          $root = (Resolve-Path 'dist/DS Lingua test').Path
+          $group = "DS-Lingua-test-$env:GITHUB_RUN_ID"
+          $remote = @(
+            '1.0.0.0/8','2.0.0.0/7','4.0.0.0/6','8.0.0.0/5','16.0.0.0/4',
+            '32.0.0.0/3','64.0.0.0/3','96.0.0.0/4','112.0.0.0/5','120.0.0.0/6',
+            '124.0.0.0/7','126.0.0.0/8','128.0.0.0/2','192.0.0.0/3','2000::/3'
+          )
+          try {
+            foreach ($exe in Get-ChildItem $root -Recurse -Filter '*.exe') {
+              New-NetFirewallRule -DisplayName $exe.Name -Group $group -Program $exe.FullName -Direction Outbound -Action Block -RemoteAddress $remote | Out-Null
+            }
+            $process = Start-Process "$root/DS-Lingua.exe" -PassThru -ArgumentList '--translate-smoke-test'
+            if (!$process.WaitForExit(360000)) {
+              taskkill.exe /PID $process.Id /T /F
+              throw 'PDF smoke test timed out'
+            }
+            Get-Content "$root/smoke.json"
+            if ($process.ExitCode) { throw 'PDF smoke test failed' }
+            $remaining = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) })
+            if ($remaining.Count) { throw "Processes left after exit: $($remaining.Name)" }
+            Copy-Item "$root/smoke.json","$root/smoke-export.pdf","$root/smoke-report.csv" .
+            Remove-Item "$root/fixture.pdf","$root/smoke.json","$root/smoke-export.pdf","$root/smoke-report.csv","$root/data" -Recurse -Force
+          } finally {
+            Remove-NetFirewallRule -Group $group -ErrorAction SilentlyContinue
+            Move-Item $root dist/DS-Lingua
           }
-          Get-Content "$root/smoke.json"
-          if ($process.ExitCode) { throw 'PDF smoke test failed' }
-          Copy-Item "$root/smoke.json" smoke.json
-          Remove-Item "$root/fixture.pdf","$root/smoke.json","$root/data" -Recurse -Force
       - name: Create the portable archive
         shell: pwsh
         run: |
@@ -124,6 +143,8 @@ jobs:
           path: |
             smoke.json
             benchmark.json
+            smoke-export.pdf
+            smoke-report.csv
             dist/DS-Lingua/smoke.json
             dist/DS-Lingua/data/ollama.log
           if-no-files-found: warn

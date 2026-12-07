@@ -1,13 +1,17 @@
 """Desktop entry point for the technical document translator."""
+import csv
 import json
 import queue
+import sqlite3
 import sys
 import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from engine import translate_file
+from engine import approve, translate_file
+from export import write_pdf, write_report
+from quality import findings, load_glossary, relevant_terms
 from runtime import local_runtime, models
 
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
@@ -30,6 +34,7 @@ class Application(tk.Tk):
         self.models = {}
         self.model = tk.StringVar()
         self.ocr = tk.BooleanVar(value=True)
+        self.retry = tk.BooleanVar(value=True)
         self.working = False
         self.build()
         self.load_models()
@@ -51,7 +56,11 @@ class Application(tk.Tk):
         self.start_button = ttk.Button(bar, text="Tłumacz", command=self.start_translation)
         self.start_button.pack(side="left", padx=6)
         ttk.Button(bar, text="Przerwij", command=self.cancelled.set).pack(side="left")
-        ttk.Button(bar, text="Eksport TXT", command=self.export).pack(side="right")
+        actions = tk.Frame(self, bg=BG, padx=16, pady=5)
+        actions.pack(fill="x")
+        ttk.Checkbutton(actions, text="Ponów podejrzane polecenia", variable=self.retry).pack(side="left")
+        ttk.Button(actions, text="Importuj słownik CSV", command=self.import_glossary).pack(side="left", padx=8)
+        ttk.Button(actions, text="Eksport", command=self.export).pack(side="right")
         workspace = tk.PanedWindow(self, bg=BG, sashwidth=7)
         workspace.pack(fill="both", expand=True, padx=16)
         sidebar = tk.Frame(workspace, bg=PANEL)
@@ -60,6 +69,13 @@ class Application(tk.Tk):
         self.listbox = tk.Listbox(sidebar, bg=PANEL, fg=TEXT, borderwidth=0, exportselection=False)
         self.listbox.pack(fill="both", expand=True, padx=8)
         self.listbox.bind("<<ListboxSelect>>", lambda _: self.show())
+        tk.Label(sidebar, text="Fragmenty · ! do sprawdzenia", bg=PANEL, fg=ACCENT).pack(anchor="w", padx=9, pady=6)
+        self.fragments = tk.Listbox(sidebar, bg=PANEL, fg=TEXT, borderwidth=0, exportselection=False, height=8)
+        self.fragments.pack(fill="both", expand=True, padx=8)
+        self.fragments.bind("<<ListboxSelect>>", self.show_fragment)
+        self.fragments.bind("<Double-1>", lambda _: self.edit())
+        ttk.Button(sidebar, text="Popraw fragment", command=self.edit).pack(fill="x", padx=8, pady=6)
+        ttk.Button(sidebar, text="Pokaż cały dokument", command=self.show).pack(fill="x", padx=8)
         self.original = self.reader(workspace, "Oryginał")
         self.translation = self.reader(workspace, "Tłumaczenie")
         self.findings = tk.Text(self, height=5, bg=PANEL, fg=TEXT, wrap="word", borderwidth=0)
@@ -114,12 +130,14 @@ class Application(tk.Tk):
         self.cancelled.clear()
         source, target = self.source.get(), self.target.get()
         digest = self.models.get(model)
-        ocr = self.ocr.get()
+        ocr, retry = self.ocr.get(), self.retry.get()
+
         def run():
             try:
+                glossary = load_glossary(ROOT / "data" / "glossary.csv", source, target)
                 result = translate_file(path, source, target, model, ROOT / "data" / "memory.sqlite",
                                         lambda detail: self.events.put(("status", detail)),
-                                        self.cancelled.is_set, digest, ocr)
+                                        self.cancelled.is_set, digest, ocr, glossary, retry)
                 self.events.put(("result", (path, result)))
             except Exception as error:
                 self.events.put(("error", str(error)))
@@ -163,42 +181,145 @@ class Application(tk.Tk):
         widget.insert("1.0", text)
         widget.configure(state="disabled")
 
+    def import_glossary(self):
+        name = filedialog.askopenfilename(filetypes=[("Słownik CSV", "*.csv")])
+        if not name:
+            return
+        try:
+            path = Path(name)
+            with path.open(encoding="utf-8-sig", newline="") as file:
+                rows = list(csv.DictReader(file))
+            if not rows:
+                raise ValueError("Słownik nie zawiera pozycji.")
+            for source, target in {((row.get("source_language") or "").strip(),
+                                    (row.get("target_language") or "").strip()) for row in rows}:
+                if source not in ("en", "de", "pl") or target not in ("en", "de", "pl") or source == target:
+                    raise ValueError("Słownik musi określać dwa różne języki spośród en, de i pl.")
+                load_glossary(path, source, target)
+            destination = ROOT / "data" / "glossary.csv"
+            destination.parent.mkdir(exist_ok=True)
+            pending = destination.with_suffix(".tmp")
+            pending.write_bytes(path.read_bytes())
+            pending.replace(destination)
+            self.status.set(f"Zapisano słownik · {len(rows)} pozycji.")
+        except (OSError, ValueError, csv.Error) as error:
+            messagebox.showerror("Słownik", str(error))
+
     def show(self):
+        self.fragments.delete(0, "end")
         result = self.results.get(self.selected())
         if not result:
             for widget in (self.original, self.translation, self.findings):
                 self.fill(widget, "")
             return
-        pairs, missing, read_time, ocr_time, translation_time, hits = result
-        self.fill(self.original, self.format_pairs(pairs, 1))
-        self.fill(self.translation, self.format_pairs(pairs, 2))
-        notes = [f"Strona {page} — źródło: {', '.join(issue[0])} | wynik: {', '.join(issue[1])}"
-                 for page, _, _, issue in pairs if issue]
-        notes.extend(f"Strona {page} — brak tekstu, wymagane OCR." for page in missing)
-        self.fill(self.findings, "\n".join(notes) or "Nie wykryto różnic w sprawdzanych wartościach.")
-        self.status.set(f"Odczyt {read_time:.2f} s   ·   OCR {ocr_time:.2f} s   ·   Tłumaczenie {translation_time:.2f} s   ·   Z pamięci {hits}/{len(pairs)}")
+        for index, item in enumerate(result.segments, 1):
+            marker = "✓" if item.approved else "!" if item.notes else " "
+            self.fragments.insert("end", f"{marker}  Strona {item.page} · fragment {index}")
+        self.fill(self.original, self.format_segments(result, "original"))
+        self.fill(self.translation, self.format_segments(result, "translation"))
+        notes = [f"Fragment {index} · strona {item.page} · {note}"
+                 for index, item in enumerate(result.segments, 1) for note in item.notes]
+        notes.extend(f"Strona {page} — brak tekstu, wymagane OCR." for page in result.missing)
+        self.fill(self.findings, "\n".join(notes) or "Kontrola automatyczna nie zgłosiła uwag.")
+        self.status.set(
+            f"Odczyt {result.read_seconds:.2f} s   ·   OCR {result.ocr_seconds:.2f} s   ·   "
+            f"Tłumaczenie {result.translation_seconds:.2f} s   ·   Z pamięci {result.hits}/{len(result.segments)}"
+        )
+
+    def selected_fragment(self):
+        result = self.results.get(self.selected())
+        selection = self.fragments.curselection()
+        if result and selection:
+            return result, selection[0]
+        return None, None
+
+    def show_fragment(self, _event=None):
+        result, index = self.selected_fragment()
+        if result is None:
+            return
+        item = result.segments[index]
+        self.fill(self.original, item.original)
+        self.fill(self.translation, item.translation)
+        self.fill(self.findings, "\n".join(item.notes) or (
+            "Zatwierdzono ręcznie." if item.approved else "Kontrola automatyczna nie zgłosiła uwag."
+        ))
+
+    def edit(self):
+        result, index = self.selected_fragment()
+        if result is None:
+            self.status.set("Wybierz fragment z listy po lewej.")
+            return
+        item = result.segments[index]
+        dialog = tk.Toplevel(self)
+        dialog.title(f"Strona {item.page} · fragment {index + 1}")
+        dialog.transient(self)
+        dialog.grab_set()
+        dialog.geometry("900x470")
+        panes = tk.PanedWindow(dialog, sashwidth=7)
+        panes.pack(fill="both", expand=True, padx=10, pady=10)
+        source = tk.Text(panes, wrap="word")
+        target = tk.Text(panes, wrap="word")
+        panes.add(source, width=420)
+        panes.add(target, width=420)
+        self.fill(source, item.original)
+        target.insert("1.0", item.translation)
+        bar = ttk.Frame(dialog)
+        bar.pack(fill="x", padx=10, pady=(0, 10))
+
+        def save(approved):
+            text = target.get("1.0", "end-1c").strip()
+            if not text:
+                messagebox.showerror("Edycja", "Wpisz tłumaczenie.", parent=dialog)
+                return
+            notes = findings(item.original, text, result.source, result.target,
+                             relevant_terms(item.original, result.glossary))
+            if approved:
+                try:
+                    approve(ROOT / "data" / "memory.sqlite", result.source, result.target, item.original, text)
+                except (OSError, sqlite3.Error) as error:
+                    messagebox.showerror("Pamięć tłumaczeń", str(error), parent=dialog)
+                    return
+            item.translation, item.notes, item.approved = text, notes, approved
+            dialog.destroy()
+            self.show()
+            self.fragments.selection_set(index)
+            self.fragments.see(index)
+            self.show_fragment()
+
+        ttk.Button(bar, text="Zapisz w wyniku", command=lambda: save(False)).pack(side="left")
+        ttk.Button(bar, text="Zatwierdź i zapamiętaj", command=lambda: save(True)).pack(side="left", padx=6)
 
     @staticmethod
-    def format_pairs(pairs, column):
+    def format_segments(result, field):
         output = []
         previous = None
-        for pair in pairs:
-            if pair[0] != previous:
-                output.append(f"Strona {pair[0]}")
-                previous = pair[0]
-            output.append(pair[column])
+        for item in result.segments:
+            if item.page != previous:
+                output.append(f"Strona {item.page}")
+                previous = item.page
+            output.append(getattr(item, field))
         return "\n\n".join(output)
 
     def export(self):
         result = self.results.get(self.selected())
         if not result:
             return
-        name = filedialog.asksaveasfilename(defaultextension=".txt", filetypes=[("Tekst", "*.txt")])
-        if name:
-            try:
-                Path(name).write_text(self.format_pairs(result[0], 2), encoding="utf-8")
-            except OSError as error:
-                messagebox.showerror("Eksport", str(error))
+        name = filedialog.asksaveasfilename(
+            defaultextension=".txt",
+            filetypes=[("Tekst", "*.txt"), ("PDF tekstowy", "*.pdf"), ("Raport kontroli", "*.csv")],
+        )
+        if not name:
+            return
+        try:
+            path = Path(name)
+            if path.suffix.lower() == ".pdf":
+                write_pdf(path, result)
+            elif path.suffix.lower() == ".csv":
+                write_report(path, result)
+            else:
+                path.write_text(self.format_segments(result, "translation"), encoding="utf-8")
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Eksport", str(error))
 
 
 def main():
@@ -215,13 +336,16 @@ def main():
                 assert any(item["name"] == "translategemma:4b" for item in available)
                 result = translate_file(ROOT / "fixture.pdf", "en", "pl", "translategemma:4b",
                                         ROOT / "data" / "memory.sqlite", lambda _: None, lambda: False, ocr=True)
-                pairs, missing, read, ocr, elapsed, hits = result
-                translations = [pair[2] for pair in pairs]
-                issues = [pair[3] for pair in pairs if pair[3]]
-                assert {pair[0] for pair in pairs} == {1, 2, 3} and not missing and not issues, (translations, missing, issues)
+                translations = [item.translation for item in result.segments]
+                issues = [item.notes for item in result.segments if item.notes]
+                assert {item.page for item in result.segments} == {1, 2, 3} and not result.missing and not issues, (translations, result.missing, issues)
                 assert any("pomp" in value.casefold() for value in translations), translations
-                status.write_text(json.dumps({"text": translations, "read_seconds": read,
-                                              "ocr_seconds": ocr, "translation_seconds": elapsed}, ensure_ascii=False), encoding="utf-8")
+                write_pdf(ROOT / "smoke-export.pdf", result)
+                write_report(ROOT / "smoke-report.csv", result)
+                status.write_text(json.dumps({"text": translations, "read_seconds": result.read_seconds,
+                                              "ocr_seconds": result.ocr_seconds,
+                                              "translation_seconds": result.translation_seconds},
+                                             ensure_ascii=False), encoding="utf-8")
             except Exception as error:
                 status.write_text(json.dumps({"error": str(error)}), encoding="utf-8")
                 raise SystemExit(1) from error
