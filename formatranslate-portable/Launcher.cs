@@ -83,46 +83,65 @@ internal static class Launcher
                 {"FORMA_PARALLEL_DOCUMENTS", "1"},
                 {"NO_PROXY", "localhost,127.0.0.1"}
             };
-            ConfigurePreferences(data, url);
-            using (var status = new Form { Text = "FormaTranslate", Width = 440, Height = 115,
-                       StartPosition = FormStartPosition.CenterScreen, ControlBox = false })
+            string portFile = Path.Combine(data, "bridge-port.txt");
+            File.Delete(portFile);
+            using (Process bridge = Start(Path.Combine("bridge", "bridge.exe"),
+                "--engine-port " + port + " --port-file \"" + portFile + "\"", environment))
             {
-                var label = new Label { Text = "Ładowanie TranslateGemma 4B…", Dock = DockStyle.Fill,
-                    TextAlign = System.Drawing.ContentAlignment.MiddleCenter };
-                status.Controls.Add(label);
-                if (!test) status.Show();
-                using (Process server = Start(Path.Combine("engine", "ollama.exe"), "serve", environment))
+                for (int attempt = 0; !File.Exists(portFile); attempt++)
                 {
-                    for (int attempt = 0; ; attempt++)
-                    {
-                        Application.DoEvents();
-                        if (server.HasExited) throw new InvalidOperationException("Ollama zakończyła pracę przed uruchomieniem modelu.");
-                        try
-                        {
-                            Request(url + "/api/version", null, 1000);
-                            break;
-                        }
-                        catch (WebException)
-                        {
-                            if (attempt >= 120) throw;
-                            Thread.Sleep(250);
-                        }
-                    }
-                    Request(url + "/api/generate", "{\"model\":\"" + Model + "\",\"stream\":false,\"keep_alive\":-1}", 300000);
-                    if (test)
-                    {
-                        File.WriteAllText(Path.Combine(data, "smoke-test.json"), Request(url + "/api/ps", null, 1000));
-                        TestTranslations(data, environment);
-                        return;
-                    }
-                    label.Text = "TranslateGemma 4B jest gotowa do tłumaczenia.";
+                    if (bridge.HasExited || attempt >= 120)
+                        throw new InvalidOperationException("Nie udało się uruchomić lokalnego adaptera tłumaczenia.");
+                    Thread.Sleep(250);
+                }
+                string connection = "http://127.0.0.1:" + int.Parse(File.ReadAllText(portFile));
+                environment["OPENAI_BASE_URL"] = connection + "/v1";
+                ConfigurePreferences(data, connection);
+                RunApplication(test, data, url, environment);
+            }
+        }
+    }
+
+    private static void RunApplication(bool test, string data, string url, Dictionary<string, string> environment)
+    {
+        using (var status = new Form { Text = "FormaTranslate", Width = 440, Height = 115,
+                   StartPosition = FormStartPosition.CenterScreen, ControlBox = false })
+        {
+            var label = new Label { Text = "Ładowanie TranslateGemma 4B…", Dock = DockStyle.Fill,
+                TextAlign = System.Drawing.ContentAlignment.MiddleCenter };
+            status.Controls.Add(label);
+            if (!test) status.Show();
+            using (Process server = Start(Path.Combine("engine", "ollama.exe"), "serve", environment))
+            {
+                for (int attempt = 0; ; attempt++)
+                {
                     Application.DoEvents();
-                    using (Process app = Start(ApplicationFile(), "", environment))
+                    if (server.HasExited) throw new InvalidOperationException("Ollama zakończyła pracę przed uruchomieniem modelu.");
+                    try
                     {
-                        Thread.Sleep(1000);
-                        status.Hide();
-                        app.WaitForExit();
+                        Request(url + "/api/version", null, 1000);
+                        break;
                     }
+                    catch (WebException)
+                    {
+                        if (attempt >= 120) throw;
+                        Thread.Sleep(250);
+                    }
+                }
+                Request(url + "/api/generate", "{\"model\":\"" + Model + "\",\"stream\":false,\"keep_alive\":-1}", 300000);
+                if (test)
+                {
+                    File.WriteAllText(Path.Combine(data, "smoke-test.json"), Request(url + "/api/ps", null, 1000));
+                    TestTranslations(data, environment);
+                    return;
+                }
+                label.Text = "TranslateGemma 4B jest gotowa do tłumaczenia.";
+                Application.DoEvents();
+                using (Process app = Start(ApplicationFile(), "", environment))
+                {
+                    Thread.Sleep(1000);
+                    status.Hide();
+                    app.WaitForExit();
                 }
             }
         }
