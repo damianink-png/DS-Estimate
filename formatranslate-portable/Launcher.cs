@@ -258,11 +258,41 @@ internal static class Launcher
                 else if (translation.ExitCode != 0)
                 {
                     failures.Add(name + ": exit code " + translation.ExitCode);
+                    if (name == "technical") DiagnosePdf(data, options, environment);
                 }
             }
         }
         if (failures.Count != 0)
             throw new InvalidOperationException("Testy dokumentów: " + string.Join(", ", failures));
+    }
+
+    private static void DiagnosePdf(string data, string options, Dictionary<string, string> environment)
+    {
+        string python = Environment.GetEnvironmentVariable("FORMA_CI_PYTHON");
+        if (string.IsNullOrEmpty(python)) return;
+        string[] workers = Directory.GetFiles(Root, "babeldoc.exe", SearchOption.AllDirectories);
+        if (workers.Length != 1) return;
+        var info = new ProcessStartInfo(python, "-m forma " + options)
+        {
+            UseShellExecute = false, WorkingDirectory = Root, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (var setting in environment) info.EnvironmentVariables[setting.Key] = setting.Value;
+        info.EnvironmentVariables["FORMA_BABELDOC_PATH"] = workers[0];
+        info.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+        info.StandardOutputEncoding = Encoding.UTF8;
+        info.StandardErrorEncoding = Encoding.UTF8;
+        using (Process diagnostic = Process.Start(info))
+        {
+            var stdout = diagnostic.StandardOutput.ReadToEndAsync();
+            var stderr = diagnostic.StandardError.ReadToEndAsync();
+            if (!diagnostic.WaitForExit(180000))
+            {
+                diagnostic.Kill();
+                diagnostic.WaitForExit();
+            }
+            File.WriteAllText(Path.Combine(data, "pdf-debug.log"), stdout.Result + stderr.Result);
+        }
     }
 
     private static string Request(string url, string json, int timeout)
