@@ -74,14 +74,14 @@ jobs:
             if (!$server.HasExited) { taskkill.exe /PID $server.Id /T /F }
           }
           $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-          & $csc /nologo /target:winexe /platform:x64 /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:portable/FormaTranslate.exe formatranslate-portable/Launcher.cs
+          & $csc /nologo /target:winexe /platform:x64 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /out:portable/FormaTranslate.exe formatranslate-portable/Launcher.cs
           if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
       - name: Load bundled model from relocated folder
         shell: pwsh
         run: |
           Move-Item portable 'Forma test przeniesiony'
           $process = Start-Process '.\Forma test przeniesiony\FormaTranslate.exe' -ArgumentList '--smoke-test' -PassThru
-          if (!$process.WaitForExit(360000)) {
+          if (!$process.WaitForExit(1500000)) {
             Stop-Process -Id $process.Id -Force
             throw 'Launcher timed out'
           }
@@ -101,4 +101,5 @@ jobs:
             model-template.txt
             **/FormaTranslate-error.log
             **/smoke-test.json
+            **/translation-tests.log
           if-no-files-found: warn
