@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -12,6 +13,13 @@ MODEL = "translategemma:4b"
 LANGUAGES = {"en": "English", "pl": "Polish", "de": "German"}
 MAX_BODY = 4 * 1024 * 1024
 CLIENT = build_opener(ProxyHandler({}))
+
+
+def diagnostic(message):
+    path = os.environ.get("FORMA_BRIDGE_TEST_LOG")
+    if path:
+        with open(path, "a", encoding="utf-8") as log:
+            print(message, file=log)
 
 
 def model_request(engine, suffix, payload):
@@ -117,6 +125,7 @@ def pdf_completion(engine, messages, text):
                            header, flags=re.MULTILINE)
         if target:
             entries = json.loads(items)
+            diagnostic(f"BabelDOC batch: {len(entries)} entries, to {target[1]}")
             translated = [
                 {"id": item["id"], "output": translate(engine, "auto", target[1], item["input"])}
                 for item in entries
@@ -126,6 +135,7 @@ def pdf_completion(engine, messages, text):
         header, separator, source_text = text.partition("Input:\n\n")
         target = re.match(r";; Treat next line as plain text input and translate it into (en|de|pl),", header)
         if separator and target:
+            diagnostic(f"BabelDOC classic request, to {target[1]}")
             return chat_response(translate(engine, "auto", target[1], source_text))
     return None
 
@@ -153,6 +163,7 @@ def completion(engine, body):
     if pdf is not None:
         return pdf
     # Keep upstream compatibility requests available on the local endpoint.
+    diagnostic("Fallback OpenAI-compatible request")
     return model_request(engine, "/v1/chat/completions", body)
 
 
@@ -187,8 +198,10 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             self.reply(200, completion(self.server.engine, body))
         except HTTPError as error:
+            diagnostic(f"Ollama HTTP error: {error.code}")
             self.reply(error.code, {"error": {"message": "Local model rejected the request."}})
         except (KeyError, TypeError, IndexError, ValueError) as error:
+            diagnostic(f"Request rejected: {error}")
             self.reply(400, {"error": {"message": str(error)}})
         except OSError:
             self.reply(502, {"error": {"message": "Local model is unavailable."}})
