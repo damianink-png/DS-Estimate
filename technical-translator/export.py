@@ -48,7 +48,9 @@ def write_pdf(path, result):
             previous = item.page
         for line in item.translation.splitlines():
             content.append(Paragraph(escape(line), body) if line.strip() else Spacer(1, 7))
-        if item.notes and not item.approved:
+        if item.failed:
+            content.append(Paragraph("Brak tłumaczenia fragmentu", body))
+        elif item.source_notes or (item.notes and not item.approved):
             content.append(Paragraph("Fragment do sprawdzenia", body))
     for page in result.missing:
         content.append(Paragraph(f"Strona źródłowa {page} — brak tekstu do tłumaczenia", body))

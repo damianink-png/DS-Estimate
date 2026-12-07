@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import textwrap
 import sqlite3
 import shutil
@@ -12,12 +13,13 @@ import time
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 from pypdf import PdfReader
 
 from office import TYPES, fingerprint, read_office
-from quality import (LANGUAGES, findings, instruction_retry, protect_terms, relevant_terms,
+from quality import (LANGUAGES, MEASURE, OCR_REVIEW, OCR_SYMBOLS, checks, coating_terms, findings, instruction_retry, protect_terms, relevant_terms, repair_mils,
                      restore_numeric_notation, restore_terms)
 
 LOCAL = "http://127.0.0.1:11434"
@@ -31,6 +33,8 @@ class Segment:
     translation: str
     notes: tuple
     approved: bool = False
+    failed: bool = False
+    source_notes: tuple = ()
 
 
 @dataclass
@@ -54,17 +58,24 @@ def request(route, payload=None):
         return json.load(response)
 
 
-def read_document(path):
+def read_pdf_page(page, drawing):
+    horizontal = (page.extract_text(orientations=(0,)) if drawing
+                  else page.extract_text(extraction_mode="layout"))
+    rotated = page.extract_text(orientations=(90, 180, 270))
+    return "\n\n".join(part.strip() for part in (horizontal, rotated) if part and part.strip())
+
+
+def read_document(path, drawing=False):
     if path.suffix.lower() == ".txt":
         return [path.read_text(encoding="utf-8-sig")]
     if path.suffix.lower() in TYPES:
         return read_office(path)
     if path.suffix.lower() == ".pdf":
-        return [page.extract_text(extraction_mode="layout") or "" for page in PdfReader(path).pages]
+        return [read_pdf_page(page, drawing) for page in PdfReader(path).pages]
     raise ValueError("Obsługiwane formaty to PDF, TXT, DOCX i XLSX.")
 
 
-def read_scan_pages(path, pages, source, progress, cancelled):
+def read_scan_pages(path, pages, source, progress, cancelled, source_notes=None):
     root = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
     bundled = root / "tesseract" / "tesseract.exe"
     executable = str(bundled) if bundled.is_file() else shutil.which("tesseract")
@@ -97,24 +108,30 @@ def read_scan_pages(path, pages, source, progress, cancelled):
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if result.returncode:
-                raise ValueError(f"OCR strony {index + 1}: {result.stderr.strip()}")
+                progress(f"OCR · strona {index + 1} · błąd rozpoznawania")
+                continue
             pages[index] = result.stdout
+            if source_notes is not None and result.stdout.strip():
+                notes = [OCR_REVIEW]
+                if OCR_SYMBOLS.search(result.stdout):
+                    notes.append("OCR wykrył podejrzany symbol obok wymiaru lub stopnia przygotowania.")
+                source_notes[index + 1] = tuple(notes)
     return pages
 
 
-def segments(page):
+def segments(page, limit=1600):
     # Keep page order and limit request size without cutting words in half.
     chunks = []
     lines = []
     size = 0
     for line in page.strip().splitlines():
-        if len(line) > 1600:
+        if len(line) > limit:
             if lines:
                 chunks.append("\n".join(lines))
                 lines, size = [], 0
-            chunks.extend(textwrap.wrap(line, width=1600, replace_whitespace=False))
+            chunks.extend(textwrap.wrap(line, width=limit, replace_whitespace=False))
             continue
-        if lines and size + len(line) > 1600:
+        if lines and size + len(line) > limit:
             chunks.append("\n".join(lines))
             lines, size = [], 0
         lines.append(line)
@@ -122,6 +139,16 @@ def segments(page):
     if lines:
         chunks.append("\n".join(lines))
     return chunks
+
+
+def clean_model_input(text):
+    text = re.sub(r"(?m)^[ \t]*([*=_~])\1{7,}[ \t]*$", "", text)
+    text = re.sub(r"[ \t]{5,}", "    ", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+class InvalidTranslation(ValueError):
+    pass
 
 
 def translate_segment(text, source, target, model, terms=(), notes=()):
@@ -151,7 +178,7 @@ def translate_segment(text, source, target, model, terms=(), notes=()):
     })
     translated = result["message"]["content"].strip()
     if not translated or result.get("done_reason") == "length":
-        raise ValueError("Model zwrócił pustą lub uciętą odpowiedź.")
+        raise InvalidTranslation("Model zwrócił pustą lub uciętą odpowiedź.")
     return translated
 
 
@@ -159,15 +186,25 @@ def translate_checked(text, source, target, model, terms=(), retry=True, initial
     exact = next((preferred for original, preferred in terms if text.strip().casefold() == original), None)
     if exact is not None:
         return exact, findings(text, exact, source, target, terms)
+    cleaned = clean_model_input(text)
+    if not cleaned:
+        return text, ()
+    # Copy isolated dimensions and identifiers without asking the model to rewrite them.
+    if not re.search(r"[^\W\d_]", re.sub(MEASURE, "", cleaned)) and not terms:
+        return cleaned, ()
     if initial is None:
-        initial = translate_segment(text, source, target, model, terms)
-    candidate = restore_numeric_notation(text, initial)
+        initial = translate_segment(cleaned, source, target, model, terms)
+    candidate = restore_numeric_notation(text, repair_mils(text, initial))
     notes = findings(text, candidate, source, target, terms)
     if not notes or not retry:
         return candidate, notes
-    revised = instruction_retry(text, source, notes)
-    protected, markers = protect_terms(revised, terms) if any("ze słownika" in note for note in notes) else (revised, {})
-    if protected == text and model.split(":")[0] == "translategemma":
+    revised = instruction_retry(cleaned, source, notes)
+    value_issue = checks(text, candidate)
+    needed_terms = terms if any("ze słownika" in note for note in notes) else ()
+    comparable_units = {m[0].strip() for m in MEASURE.finditer(text)}
+    protect_values = bool(value_issue and comparable_units.intersection(value_issue[0]))
+    protected, markers = protect_terms(revised, needed_terms, measurements=protect_values)
+    if protected == cleaned and model.split(":")[0] == "translategemma":
         return candidate, notes
     try:
         retry_text = translate_segment(protected, source, target, model, terms, notes)
@@ -178,9 +215,38 @@ def translate_checked(text, source, target, model, terms=(), retry=True, initial
     except (OSError, ValueError):
         return candidate, notes
     alternative_notes = findings(text, alternative, source, target, terms)
-    if set(alternative_notes) < set(notes):
+    if (value_issue and not checks(text, alternative)) or set(alternative_notes) < set(notes):
         return alternative, alternative_notes
     return candidate, notes
+
+
+def translate_with_recovery(text, source, target, model, terms, retry):
+    try:
+        translated, notes = translate_checked(text, source, target, model, terms, retry)
+        return translated, notes, False
+    except HTTPError as error:
+        if error.code not in (408, 422, 429, 500, 502, 503, 504):
+            raise
+        detail = f"HTTP {error.code}"
+        splittable = error.code in (422, 500)
+    except InvalidTranslation as error:
+        detail, splittable = str(error), True
+    except (TimeoutError, URLError) as error:
+        detail, splittable = str(error), False
+    units = segments(clean_model_input(text), limit=500) if splittable else []
+    if len(units) > 1:
+        translated, notes = [], []
+        try:
+            for unit in units:
+                value, warnings = translate_checked(unit, source, target, model, relevant_terms(unit, terms), retry)
+                translated.append(value)
+                notes.extend(warnings)
+        except (OSError, InvalidTranslation):
+            pass
+        else:
+            result = "\n".join(translated)
+            return result, tuple(dict.fromkeys(notes + list(findings(text, result, source, target, terms)))), False
+    return "", (f"Brak tłumaczenia fragmentu · {detail}.",), True
 
 
 def memory_connection(database):
@@ -201,7 +267,7 @@ def approve(database, source, target, original, translation):
 
 
 def translate_file(path, source, target, model, database, progress, cancelled,
-                   model_digest=None, ocr=False, glossary=(), retry=True):
+                   model_digest=None, ocr=False, glossary=(), retry=True, drawing=False):
     if source == target or source not in LANGUAGES or target not in LANGUAGES:
         raise ValueError("Wybierz dwa różne języki.")
     if model.endswith(":cloud"):
@@ -209,13 +275,14 @@ def translate_file(path, source, target, model, database, progress, cancelled,
     started = time.monotonic()
     progress("Odczyt dokumentu")
     office_digest = fingerprint(path) if path.suffix.lower() in TYPES else None
-    pages = read_document(path)
+    pages = read_document(path, drawing=drawing)
     if office_digest and fingerprint(path) != office_digest:
         raise ValueError("Dokument zmienił się podczas odczytu.")
     read_time = time.monotonic() - started
     started = time.monotonic()
+    source_notes = {}
     if ocr and path.suffix.lower() == ".pdf" and any(not page.strip() for page in pages):
-        pages = read_scan_pages(path, pages, source, progress, cancelled)
+        pages = read_scan_pages(path, pages, source, progress, cancelled, source_notes)
     ocr_time = time.monotonic() - started
     if cancelled():
         return None
@@ -227,7 +294,10 @@ def translate_file(path, source, target, model, database, progress, cancelled,
     if model_digest is None:
         models = request("/api/tags").get("models", [])
         model_digest = next((item.get("digest") for item in models if item["name"] == model and not item.get("remote_host")), None)
-    chunks = [(page, text) for page, content in enumerate(pages, 1) for text in segments(content)]
+    glossary = coating_terms(source, target, glossary)
+    chunks = [(page, text) for page, content in enumerate(pages, 1)
+              for text in segments(content, limit=850 if drawing else 1600)
+              if clean_model_input(text)]
     result = TranslationResult([], missing, read_time, ocr_time, 0, 0, source, target, glossary, office_digest)
     started = time.monotonic()
     with closing(memory_connection(database)) as cache, cache:
@@ -242,19 +312,21 @@ def translate_file(path, source, target, model, database, progress, cancelled,
                 (source, target, text),
             ).fetchone()
             key = hashlib.sha256(json.dumps(
-                [3, model, model_digest, source, target, text, terms, retry], ensure_ascii=False
+                [4, model, model_digest, source, target, text, terms, retry], ensure_ascii=False
             ).encode("utf-8")).hexdigest()
             cached = cache.execute("SELECT text FROM translations WHERE key = ?", (key,)).fetchone() if model_digest else None
+            failed = False
             if approval or cached:
                 translated = (approval or cached)[0]
                 notes = findings(text, translated, source, target, terms)
                 result.hits += 1
             else:
-                translated, notes = translate_checked(text, source, target, model, terms, retry)
-                if model_digest and not notes:
+                translated, notes, failed = translate_with_recovery(text, source, target, model, terms, retry)
+                if model_digest and not notes and not failed and page not in source_notes:
                     cache.execute("INSERT OR REPLACE INTO translations VALUES (?, ?)", (key, translated))
                     cache.commit()
-            result.segments.append(Segment(page, text, translated, notes, bool(approval)))
+            warnings = source_notes.get(page, ())
+            result.segments.append(Segment(page, text, translated, warnings + notes, bool(approval), failed, warnings))
     if cancelled():
         return None
     result.translation_seconds = time.monotonic() - started

@@ -7,13 +7,21 @@ on:
 permissions:
   contents: read
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.corpus.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: corpus
+        run: echo "matrix=$(python3 validation/ds-lingua/corpus.py)" >> "$GITHUB_OUTPUT"
   translate:
+    needs: plan
     runs-on: windows-2022
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      matrix:
-        first: [9, 15, 21, 27, 33, 39, 45, 51, 57, 63]
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       OLLAMA_HOST: '127.0.0.1:14521'
       OLLAMA_NO_CLOUD: '1'
@@ -28,7 +36,7 @@ jobs:
         run: |
           python -m pip install -r technical-translator/requirements.txt
           if ($LASTEXITCODE) { throw 'Dependency installation failed' }
-          curl.exe -fsSL --retry 3 'https://www.wbdg.org/FFC/DOD/UFGS/UFGS%2009%2090%2000.pdf' -o source.pdf
+          curl.exe -fsSL --retry 3 '${{ matrix.url }}' -o source.pdf
           if ($LASTEXITCODE) { throw 'Public PDF download failed' }
           curl.exe -fsSL --retry 3 'https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-windows-amd64.zip' -o ollama.zip
           if ($LASTEXITCODE) { throw 'Ollama download failed' }
@@ -47,8 +55,10 @@ jobs:
             }
             & $exe pull translategemma:4b
             if ($LASTEXITCODE) { throw 'Model download failed' }
-            $first = [int] '${{ matrix.first }}'
-            python validation/ds-lingua/audit.py source.pdf "audit-$first.json" --first $first --last ($first + 5) --recover
+            $case = '${{ matrix.case }}'
+            $options = @('--sha256', '${{ matrix.sha }}', '--first', '${{ matrix.first }}', '--last', '${{ matrix.last }}')
+            if ('${{ matrix.drawing }}' -eq 'true') { $options += '--drawing' }
+            python validation/ds-lingua/audit.py source.pdf "audit-$case.json" @options
             if ($LASTEXITCODE) { throw 'Audit failed' }
           } finally {
             if (!$server.HasExited) { taskkill.exe /PID $server.Id /T /F }
@@ -56,7 +66,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: audit-${{ matrix.first }}
+          name: audit-${{ matrix.case }}
           path: audit-*.json
           if-no-files-found: warn
   collect:
@@ -71,6 +81,6 @@ jobs:
           path: audit
       - uses: actions/upload-artifact@v4
         with:
-          name: DS-Lingua-audyt-UFGS
+          name: DS-Lingua-audyt-108-stron-i-rysunki
           path: audit/*.json
           if-no-files-found: error

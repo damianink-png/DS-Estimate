@@ -36,6 +36,7 @@ class Application(tk.Tk):
         self.models = {}
         self.model = tk.StringVar()
         self.ocr = tk.BooleanVar(value=True)
+        self.drawing = tk.BooleanVar(value=False)
         self.retry = tk.BooleanVar(value=True)
         self.working = False
         self.build()
@@ -61,6 +62,7 @@ class Application(tk.Tk):
         actions = tk.Frame(self, bg=BG, padx=16, pady=5)
         actions.pack(fill="x")
         ttk.Checkbutton(actions, text="Ponów podejrzane polecenia", variable=self.retry).pack(side="left")
+        ttk.Checkbutton(actions, text="Rysunek techniczny", variable=self.drawing).pack(side="left", padx=8)
         ttk.Button(actions, text="Importuj słownik CSV", command=self.import_glossary).pack(side="left", padx=8)
         ttk.Button(actions, text="Eksport", command=self.export).pack(side="right")
         workspace = tk.PanedWindow(self, bg=BG, sashwidth=7)
@@ -132,14 +134,14 @@ class Application(tk.Tk):
         self.cancelled.clear()
         source, target = self.source.get(), self.target.get()
         digest = self.models.get(model)
-        ocr, retry = self.ocr.get(), self.retry.get()
+        ocr, retry, drawing = self.ocr.get(), self.retry.get(), self.drawing.get()
 
         def run():
             try:
                 glossary = load_glossary(ROOT / "data" / "glossary.csv", source, target)
                 result = translate_file(path, source, target, model, ROOT / "data" / "memory.sqlite",
                                         lambda detail: self.events.put(("status", detail)),
-                                        self.cancelled.is_set, digest, ocr, glossary, retry)
+                                        self.cancelled.is_set, digest, ocr, glossary, retry, drawing)
                 self.events.put(("result", (path, result)))
             except Exception as error:
                 self.events.put(("error", str(error)))
@@ -216,7 +218,7 @@ class Application(tk.Tk):
             return
         location = "Pozycja" if result.office_digest else "Strona"
         for index, item in enumerate(result.segments, 1):
-            marker = "✓" if item.approved else "!" if item.notes else " "
+            marker = "×" if item.failed else "✓" if item.approved else "!" if item.notes else " "
             self.fragments.insert("end", f"{marker}  {location} {item.page} · fragment {index}")
         self.fill(self.original, self.format_segments(result, "original"))
         self.fill(self.translation, self.format_segments(result, "translation"))
@@ -244,7 +246,7 @@ class Application(tk.Tk):
             return
         item = result.segments[index]
         self.fill(self.original, item.original)
-        self.fill(self.translation, item.translation)
+        self.fill(self.translation, item.translation or "[Brak tłumaczenia fragmentu]")
         self.fill(self.findings, "\n".join(item.notes) or (
             "Zatwierdzono ręcznie." if item.approved else "Kontrola automatyczna nie zgłosiła uwag."
         ))
@@ -285,7 +287,8 @@ class Application(tk.Tk):
                 except (OSError, sqlite3.Error) as error:
                     messagebox.showerror("Pamięć tłumaczeń", str(error), parent=dialog)
                     return
-            item.translation, item.notes, item.approved = text, notes, approved
+            item.translation, item.notes, item.approved = text, item.source_notes + notes, approved
+            item.failed = False
             dialog.destroy()
             self.show()
             self.fragments.selection_set(index)
@@ -304,7 +307,10 @@ class Application(tk.Tk):
                 location = "Pozycja" if result.office_digest else "Strona"
                 output.append(f"{location} {item.page}")
                 previous = item.page
-            output.append(getattr(item, field))
+            if field == "translation" and item.failed:
+                output.append("[Brak tłumaczenia fragmentu]")
+            else:
+                output.append(getattr(item, field))
         return "\n\n".join(output)
 
     def export(self):
@@ -350,7 +356,8 @@ def main():
                 result = translate_file(ROOT / "fixture.pdf", "en", "pl", "translategemma:4b",
                                         ROOT / "data" / "memory.sqlite", lambda _: None, lambda: False, ocr=True)
                 translations = [item.translation for item in result.segments]
-                issues = [item.notes for item in result.segments if item.notes]
+                issues = [note for item in result.segments for note in item.notes if note not in item.source_notes]
+                assert any(item.source_notes for item in result.segments if item.page == 3), "OCR review status missing"
                 assert {item.page for item in result.segments} == {1, 2, 3} and not result.missing and not issues, (translations, result.missing, issues)
                 assert any("pomp" in value.casefold() for value in translations), translations
                 write_pdf(ROOT / "smoke-export.pdf", result)

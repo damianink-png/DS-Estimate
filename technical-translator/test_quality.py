@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from pypdf import PdfReader
 
@@ -53,6 +54,68 @@ class QualityTest(unittest.TestCase):
             )
             self.assertEqual(result, "Check the pump.")
             self.assertTrue(notes)
+
+    def test_mils_degrees_torque_and_specification_codes(self):
+        for source, output in (
+            ("5.25 mils", "5.25 cala"), ("120°", '120"'),
+            ("104 ft-lbs", "104 ft"), ("Sa 2½", "Sa 2%"),
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(findings(source, output, "en", "pl"))
+        self.assertFalse(findings("125 microns", "125 µm", "en", "pl"))
+        self.assertFalse(findings("95 ft-lbs", "95 funtów-stop", "en", "pl"))
+        self.assertEqual(engine.repair_mils("5.25 mils", "5.25 cala"), "5.25 mils")
+        self.assertEqual(engine.repair_mils('5.25 mils, 5.25"', "5.25 cala"), "5.25 cala")
+
+    def test_rotated_pdf_text_and_drawing_annotation_order(self):
+        from reportlab.pdfgen.canvas import Canvas
+
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = Path(folder) / "drawing.pdf"
+            drawing = Canvas(str(pdf))
+            drawing.drawString(55, 650, "For clamping bolts tighten to 104 ft-lbs.")
+            drawing.saveState()
+            drawing.translate(300, 400)
+            drawing.rotate(90)
+            drawing.drawString(0, 0, "DO NOT PAINT THE SEALING FACE")
+            drawing.restoreState()
+            drawing.save()
+            for mode in (False, True):
+                text = engine.read_document(pdf, drawing=mode)[0]
+                self.assertIn("104 ft-lbs", text)
+                self.assertIn("DO NOT PAINT THE SEALING FACE", text)
+
+    def test_content_error_is_local_and_later_text_is_translated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "input.txt"
+            line = "Damaged input " * 119
+            source.write_text(line + "\nGood entry after the failed fragment.", encoding="utf-8")
+
+            def translate(text, *_):
+                if "Damaged" in text:
+                    raise HTTPError("http://localhost", 500, "repeat", {}, None)
+                return "Poprawny wpis po błędzie."
+
+            with patch.object(engine, "translate_segment", side_effect=translate):
+                result = engine.translate_file(source, "en", "pl", "test", root / "db.sqlite",
+                                               lambda _: None, lambda: False, model_digest="test-model")
+        self.assertTrue(result.segments[0].failed)
+        self.assertEqual(result.segments[0].translation, "")
+        self.assertEqual(result.segments[-1].translation, "Poprawny wpis po błędzie.")
+        self.assertFalse(result.segments[-1].failed)
+
+    def test_removing_decorative_lines_and_split_recovery(self):
+        text = "Primer and surface preparation. " * 32 + "\n" + "*" * 70
+        def content_model(content, *_):
+            if len(content) > 500:
+                raise HTTPError("http://localhost", 500, "repeat", {}, None)
+            self.assertNotIn("********", content)
+            return "Grunt i przygotowanie podłoża."
+        with patch.object(engine, "translate_segment", side_effect=content_model):
+            value, notes, failed = engine.translate_with_recovery(text, "en", "pl", "test", (), False)
+        self.assertFalse(failed)
+        self.assertIn("Grunt i przygotowanie podłoża.", value)
 
     def test_approved_fragment_and_glossary(self):
         with tempfile.TemporaryDirectory() as folder:

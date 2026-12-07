@@ -8,10 +8,16 @@ TranslateGemma 4B Q4_K_M. Wersja z kodu może korzystać z lokalnej Ollamy na po
 
 - Dodaj PDF, TXT, DOCX lub XLSX, wybierz języki i kliknij **Tłumacz**. Paczka zawiera dane
   OCR dla polskiego, angielskiego i niemieckiego. OCR obejmuje strony bez
-  warstwy tekstowej.
+  warstwy tekstowej. Tekst z OCR jest oznaczony do sprawdzenia z obrazem.
+  Włącz **Rysunek techniczny** dla arkuszy z rozproszonymi opisami. Tryb
+  stosuje kolejność elementów warstwy tekstowej i krótsze fragmenty.
+  Napisy o obrocie 90°, 180° i 270° są odczytywane również w trybie zwykłym.
 - Fragmenty oznaczone **!** wymagają uwagi. Kontrola sprawdza oznaczenia,
   wybrane jednostki, wartości liczbowe i wybrane sygnały zmiany sensu
-  polecenia. Brak uwag nie jest potwierdzeniem poprawności merytorycznej.
+  polecenia. Kontrola uwzględnia m.in. mile powłoki, cale, moment w ft-lbs
+  i wybrane oznaczenia przygotowania powierzchni. Brak uwag nie jest
+  potwierdzeniem poprawności merytorycznej. Jeśli model nie przetworzy
+  fragmentu, aplikacja oznaczy brak i zachowa pozostałe wyniki.
 - Wybierz **Popraw fragment**, by zapisać poprawkę. **Zatwierdź i zapamiętaj**
   zapisuje tłumaczenie dla identycznego fragmentu i tej samej pary językowej.
   Zatwierdzone pozycje i pamięć automatyczna są zapisane lokalnie w data.

@@ -95,7 +95,10 @@ def write_office(source, destination, segments, source_digest):
         raise ValueError("Eksport Office musi mieć ten sam format co oryginał.")
     translations = defaultdict(list)
     originals = defaultdict(list)
+    failed_pages = {segment.page for segment in segments if segment.failed}
     for segment in segments:
+        if segment.page in failed_pages:
+            continue
         translations[segment.page].append(segment.translation)
         originals[segment.page].append(segment.original)
     with ZipFile(source) as archive:

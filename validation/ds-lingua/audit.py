@@ -27,14 +27,14 @@ def excerpt(source, target, first, last):
         writer.write(target)
 
 
-def evaluate(source, database, first, label):
+def evaluate(source, database, first, label, drawing=False):
     started = time.monotonic()
     report = {"label": label, "first_source_page": first, "segments": []}
     try:
         result = engine.translate_file(
             source, "en", "pl", MODEL, database,
             lambda message: print(f"{label} · {message}", flush=True),
-            lambda: False, model_digest=DIGEST, ocr=True,
+            lambda: False, model_digest=DIGEST, ocr=True, drawing=drawing,
         )
         report.update(
             read_seconds=result.read_seconds, ocr_seconds=result.ocr_seconds,
@@ -45,7 +45,7 @@ def evaluate(source, database, first, label):
             report["segments"].append({
                 "page": first + item.page - 1,
                 "original": item.original, "translation": item.translation,
-                "notes": item.notes,
+                "notes": item.notes, "failed": item.failed,
                 "technical_values_changed": any(note.startswith("Wartości") for note in item.notes),
             })
     except (OSError, ValueError, RuntimeError) as error:
@@ -62,6 +62,7 @@ def main():
     parser.add_argument("--first", type=int, default=9)
     parser.add_argument("--last", type=int, default=68)
     parser.add_argument("--drawing", action="store_true")
+    parser.add_argument("--sha256", default=SOURCE_DIGEST)
     parser.add_argument("--recover", action="store_true", help="Audit individual pages after a document-level failure")
     args = parser.parse_args()
     engine.LOCAL = "http://" + os.environ.get("OLLAMA_HOST", "127.0.0.1:11434")
@@ -69,13 +70,13 @@ def main():
     if not any(row["name"] == MODEL and row["digest"] == DIGEST for row in tags):
         raise SystemExit("Expected released TranslateGemma weights are unavailable")
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    if not args.drawing and hashlib.sha256(args.source.read_bytes()).hexdigest() != SOURCE_DIGEST:
+    if (not args.drawing or args.sha256 != SOURCE_DIGEST) and hashlib.sha256(args.source.read_bytes()).hexdigest() != args.sha256:
         raise SystemExit("The upstream UFGS PDF has changed")
     with TemporaryDirectory() as folder:
         root = Path(folder)
         test_pdf = root / "case.pdf"
         if args.drawing:
-            report = evaluate(args.source, root / "memory.sqlite", 1, "drawing")
+            report = evaluate(args.source, root / "memory.sqlite", 1, "drawing", drawing=True)
         else:
             excerpt(args.source, test_pdf, args.first, args.last)
             report = evaluate(test_pdf, root / "memory.sqlite", args.first, f"{args.first}–{args.last}")

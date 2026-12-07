@@ -4,11 +4,48 @@ import csv
 import re
 
 LANGUAGES = {"pl": "Polish", "en": "English", "de": "German"}
-VALUES = re.compile(
-    r"\b(?:ISO|EN|DIN|IEC|ASTM)\s+(?:(?:ISO|EN|IEC)\s+)?\d+(?:[-–:]\d+)*"
-    r"|\b(?:[A-Z]{1,6}\d[A-Z0-9]*(?:[-./][A-Z0-9]+)*|\d[A-Z][A-Za-z]?\d[A-Z0-9]*)\b"
-    r"|[⌀Ø±+−-]?[ \u00a0]*\d+(?:[.,]\d+)*(?:[ \u00a0]*(?:MPa|kPa|Pa|mm|cm|μm|µm|kg|kN|Hz|rpm|bar|°C|kW|Nm|N·m|m|N|W|V|A|%)(?!\w))?"
+NUMBER = r"\d+(?:[.,]\d+)*(?:[ \t]+\d+/\d+|/\d+)?"
+UNIT_FORMS = {
+    "mil": r"mils?|tysięczn\w*[ \t]+cal\w*",
+    "in": r'in(?:ch(?:es)?)?|cal(?:a|e|i|ów|em|ach)?|Zoll|["″]',
+    "ft-lb": r"ft[ .·-]*lbs?\.?|funt\w*[ -]+stop\w*|lb[ .·-]*ft",
+    "ft": r"ft|feet|foot|stóp|stopy|['′]",
+    "um": r"µm|μm|um|microns?|mikron\w*",
+    "mm": r"mm|millimet(?:er|re)s?|milimetr\w*",
+    "cm": r"cm|centimet(?:er|re)s?|centymetr\w*",
+    "Nm": r"N[ ·⋅-]?[ \t]*m|newton[ -]?met(?:er|re)s?",
+    "C": r"°[ \t]*C|degrees?[ \t]+C|stopni[ \t]+C",
+    "F": r"°[ \t]*F|degrees?[ \t]+F|stopni[ \t]+F",
+    "%": r"%|percent|procent\w*",
+    "unit": r"MPa|kPa|Pa|kg|kN|Hz|rpm|bar|kW|ksi|psi|lbs?|m|N|W|V|A|°",
+}
+UNITS = re.compile("|".join(f"(?P<u{i}>{pattern})" for i, pattern in enumerate(UNIT_FORMS.values())), re.IGNORECASE)
+MEASURE = re.compile(
+    r"(?<![\w.,])(?P<symbol>[⌀Ø±+−-])?[ \t]*(?P<number>" + NUMBER + r")[ \t]*(?P<unit>"
+    + "|".join(UNIT_FORMS.values()) + r")(?![\w])",
+    re.IGNORECASE,
 )
+CODE = re.compile(
+    r"\bSa[ \t]*2[ \t]*[½%](?!\w)|"
+    r"\b(?:(?:ISO|EN|DIN|IEC|ASTM|AASHTO|SSPC[ -]SP|NACE[ \t]+No\.?|MPI)[ \t]+(?:ISO[ \t]+)?[A-Z]?[ \t]*\d+(?:[-–:]\d+)*"
+    r"|Sa[ \t]*(?:2[ \t]+1/2|[123])|[A-Z]{1,6}\d[A-Z0-9]*(?:[-./][A-Z0-9]+)*)\b"
+)
+VALUES = re.compile(
+    CODE.pattern + "|" + MEASURE.pattern + r"|[⌀Ø±+−-]?[ \t]*" + NUMBER,
+    re.IGNORECASE,
+)
+COATING_TERMS = (
+    ("zinc-rich primers", "grunty wysokocynkowe"),
+    ("zinc-rich primer", "grunt wysokocynkowy"),
+    ("dry film thickness", "grubość suchej powłoki"),
+    ("(gloss)", "(połysk)"),
+    ("(semigloss)", "(półpołysk)"),
+    ("(semi gloss)", "(półpołysk)"),
+    ("do not paint the sealing face", "nie malować powierzchni uszczelniającej"),
+)
+OCR_REVIEW = "Tekst z OCR · porównaj wymiary, znaki i oznaczenia z obrazem źródłowym."
+OCR_SYMBOLS = re.compile(r"@(?=\s*\d)|\bSa[ \t]*2[ \t]*%|(?<=\d)[ \t]+\+[ \t]*\d", re.IGNORECASE)
+
 SIGNALS = {
     "zakaz lub negacja": {
         "pl": r"nie|zabrania się|zakaz",
@@ -32,7 +69,7 @@ SIGNALS = {
     },
     "dokręcenie": {
         "pl": r"dokrę\w*",
-        "en": r"tighten\w*|torque",
+        "en": r"tighten\w*|torque(?=[ \t]+(?:bolts?|screws?|nuts?)\b)",
         "de": r"anzieh\w*|festzieh\w*|zieh\w*[^.!?\n]{0,80}\bfest",
     },
     "odłączenie": {
@@ -71,27 +108,29 @@ def relevant_terms(text, glossary):
     return tuple((source, target) for source, target in glossary if contains(text, source))
 
 
-def protect_terms(text, terms):
-    """Replace glossary phrases with unique, reversible markers for one inference."""
+def protect_terms(text, terms, measurements=False):
+    """Lock glossary phrases and selected technical notation for one inference."""
     replacements = {}
-    if not terms:
-        return text, replacements
     preferred = dict(terms)
     phrases = sorted(preferred, key=len, reverse=True)
-    pattern = r"(?<!\w)(?:" + "|".join(re.escape(term) for term in phrases) + r")(?!\w)"
-    sequence = 0
+    expressions = [r"(?<!\w)(?:" + "|".join(re.escape(term) for term in phrases) + r")(?!\w)"] if phrases else []
+    if measurements:
+        expressions.extend([CODE.pattern, MEASURE.pattern])
+    if not expressions:
+        return text, replacements
 
     def replace(match):
-        nonlocal sequence
-        while True:
-            sequence += 1
-            marker = f"⟦LINGUA{sequence:03d}⟧"
-            if marker not in text:
-                break
-        replacements[marker] = preferred[match[0].casefold()]
-        return marker
+        index = len(replacements) + 1
+        marker = f"⟦LINGUA{index:03d}⟧"
+        while marker in text or marker in replacements:
+            index += 1
+            marker = f"⟦LINGUA{index:03d}⟧"
+        notation = match[0].strip()
+        replacements[marker] = preferred.get(notation.casefold(), notation)
+        leading = len(match[0]) - len(match[0].lstrip())
+        return match[0][:leading] + marker
 
-    return re.sub(pattern, replace, text, flags=re.IGNORECASE), replacements
+    return re.sub("|".join(expressions), replace, text, flags=re.IGNORECASE), replacements
 
 
 def restore_terms(text, replacements):
@@ -106,8 +145,38 @@ def normalized_value(value):
     return re.sub(r"\s+", "", value).replace(",", ".").replace("−", "-")
 
 
+def canonical_measure(match):
+    unit = UNITS.fullmatch(match["unit"])
+    kind = list(UNIT_FORMS)[int(unit.lastgroup[1:])] if unit else match["unit"].casefold()
+    if kind == "unit":
+        kind = match["unit"].casefold()
+    return normalized_value((match["symbol"] or "") + match["number"]), kind
+
+
+def values_in(text):
+    return [match[0].strip() for match in VALUES.finditer(text)]
+
+
+def repair_mils(source, translated):
+    """Keep the original mil notation when a matching number was mislabeled as inches."""
+    original = {}
+    for value in MEASURE.finditer(source):
+        number, unit = canonical_measure(value)
+        original.setdefault(number, {}).setdefault(unit, value[0].strip())
+
+    def preserve(match):
+        number, unit = canonical_measure(match)
+        candidates = original.get(number, {})
+        if unit == "in" and set(candidates) == {"mil"}:
+            leading = len(match[0]) - len(match[0].lstrip())
+            return match[0][:leading] + candidates["mil"]
+        return match[0]
+
+    return MEASURE.sub(preserve, translated)
+
+
 def restore_numeric_notation(source, translated):
-    originals = [match[0].strip() for match in VALUES.finditer(source)]
+    originals = values_in(source)
     matches = list(VALUES.finditer(translated))
     if list(map(normalized_value, originals)) != [normalized_value(match[0]) for match in matches]:
         return translated
@@ -118,9 +187,18 @@ def restore_numeric_notation(source, translated):
 
 
 def checks(source, target):
-    expected = [match[0].strip() for match in VALUES.finditer(source)]
-    actual = [match[0].strip() for match in VALUES.finditer(target)]
-    return (expected, actual) if expected != actual else None
+    expected = values_in(source)
+    actual = values_in(target)
+
+    def equivalent(value):
+        measure = MEASURE.fullmatch(value)
+        return canonical_measure(measure) if measure else normalized_value(value).casefold()
+
+    return (expected, actual) if list(map(equivalent, expected)) != list(map(equivalent, actual)) else None
+
+
+def coating_terms(source, target, glossary):
+    return tuple({**dict(COATING_TERMS if (source, target) == ("en", "pl") else ()), **dict(glossary)}.items())
 
 
 def findings(source, translated, src, dst, terms=()):
