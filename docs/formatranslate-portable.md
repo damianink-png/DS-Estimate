@@ -1,6 +1,6 @@
 # FormaTranslate Portable dla Windows x64
 
-Workflow **FormaTranslate Portable** przygotowuje paczkę z binariami FormaTranslate v0.17.0, lokalnym OCR, BabelDOC, Ollamą i modelem TranslateGemma 4B Q4_K_M. Kompiluje launcher i adapter protokołu, a gotową aplikację bazową pobiera z wydania upstream. Wydanie Windows upstream jest oznaczone jako kandydat.
+Workflow **FormaTranslate Portable** przygotowuje paczkę z binariami FormaTranslate v0.17.0, lokalnym OCR, BabelDOC, Ollamą i modelem TranslateGemma 4B Q4_K_M. Bieżący workflow kompiluje aplikację desktopową z tagu v0.17.0, launcher i adapter protokołu. Gotowe, zweryfikowane sumą SHA-256 środowisko BabelDOC i OCR pochodzi z wydania Windows upstream oznaczonego jako kandydat.
 
 ## Uruchomienie paczki
 
