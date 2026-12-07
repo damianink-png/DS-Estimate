@@ -97,6 +97,7 @@ internal static class Launcher
                 string connection = "http://127.0.0.1:" + int.Parse(File.ReadAllText(portFile));
                 environment["OPENAI_BASE_URL"] = connection + "/v1";
                 ConfigurePreferences(data, connection);
+                InitializeWorkspace(data);
                 RunApplication(test, data, url, environment);
             }
         }
@@ -132,6 +133,7 @@ internal static class Launcher
                 if (test)
                 {
                     File.WriteAllText(Path.Combine(data, "smoke-test.json"), Request(url + "/api/ps", null, 1000));
+                    TestGui(data, environment);
                     TestTranslations(data, environment);
                     TestDocuments(data, environment);
                     return;
@@ -155,6 +157,32 @@ internal static class Launcher
         string[] applications = Directory.GetFiles(Root, "Forma-windows-x86_64*.exe");
         if (applications.Length != 1) throw new InvalidOperationException("Brak jednoznacznego pliku FormaTranslate.");
         return Path.GetFileName(applications[0]);
+    }
+
+    private static void InitializeWorkspace(string data)
+    {
+        string path = Path.Combine(data, "workspace.json");
+        if (File.Exists(path)) return;
+        File.WriteAllText(path,
+            "{\"version\":1,\"selected\":\"\",\"mode\":\"translation\",\"history\":[],\"navigation\":{}," +
+            "\"options\":{\"sourceLanguage\":\"en\",\"targetLanguage\":\"pl\",\"domain\":\"Ogólna tematyka\"," +
+            "\"review\":false,\"autoGlossary\":false}}", new UTF8Encoding(false));
+    }
+
+    private static void TestGui(string data, Dictionary<string, string> environment)
+    {
+        string screenshot = Path.Combine(data, "window.png");
+        var settings = new Dictionary<string, string>(environment) {{"QT_QUICK_BACKEND", "software"}};
+        using (Process app = Start(ApplicationFile(), "gui --screenshot \"" + screenshot + "\"", settings))
+        {
+            if (!app.WaitForExit(60000))
+            {
+                app.Kill();
+                throw new InvalidOperationException("Interfejs FormaTranslate nie odpowiedział.");
+            }
+            if (app.ExitCode != 0 || !File.Exists(screenshot) || new FileInfo(screenshot).Length == 0)
+                throw new InvalidOperationException("Nie udało się uruchomić interfejsu FormaTranslate.");
+        }
     }
 
     private static void ConfigurePreferences(string data, string url)
