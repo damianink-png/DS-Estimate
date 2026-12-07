@@ -6,7 +6,7 @@ TranslateGemma 4B Q4_K_M. Wersja z kodu może korzystać z lokalnej Ollamy na po
 
 ## Tłumaczenie i kontrola
 
-- Dodaj PDF lub TXT, wybierz języki i kliknij **Tłumacz**. Paczka zawiera dane
+- Dodaj PDF, TXT, DOCX lub XLSX, wybierz języki i kliknij **Tłumacz**. Paczka zawiera dane
   OCR dla polskiego, angielskiego i niemieckiego. OCR obejmuje strony bez
   warstwy tekstowej.
 - Fragmenty oznaczone **!** wymagają uwagi. Kontrola sprawdza oznaczenia,
@@ -22,7 +22,10 @@ TranslateGemma 4B Q4_K_M. Wersja z kodu może korzystać z lokalnej Ollamy na po
   sprawdza preferowaną formę. Odmienione formy mogą wymagać oceny ręcznej.
 - **Eksport** zapisuje TXT, przeszukiwalny PDF z tekstem ułożonym od nowa
   lub raport CSV z oryginałem, tłumaczeniem i uwagami.
-  Odtworzenie układu źródłowego PDF oraz obsługa DOCX/XLSX wykraczają poza
-  zakres tego wydania.
+  Dla DOCX/XLSX możesz zapisać kopię w formacie oryginalnym. Program tłumaczy
+  proste akapity (również w tabelach) oraz komórki tekstowe. Zachowuje formuły,
+  liczby, style i pozostałe części oryginalnego pliku. Złożone elementy, w tym
+  akapity o mieszanym formatowaniu, pola i komórki z tekstem formatowanym,
+  są pomijane. Eksport PDF nie odwzorowuje graficznej makiety oryginału.
 
 Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms.

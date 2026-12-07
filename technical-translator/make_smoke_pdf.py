@@ -1,11 +1,13 @@
 """Generate a small PDF with a real text layer for the frozen executable."""
 import io
 import sys
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 from pypdf import PdfReader
 
 from pypdf import PdfWriter
+from test_office import make_fixtures
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 writer = PdfWriter()
@@ -29,3 +31,5 @@ scanned = io.BytesIO()
 image.save(scanned, format="PDF")
 writer.add_page(PdfReader(scanned).pages[0])
 writer.write(sys.argv[1])
+
+make_fixtures(Path(sys.argv[1]).parent)

@@ -8,9 +8,11 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from zipfile import BadZipFile
 
 from engine import approve, translate_file
 from export import write_pdf, write_report
+from office import TYPES, write_office
 from quality import findings, load_glossary, relevant_terms
 from runtime import local_runtime, models
 
@@ -29,7 +31,7 @@ class Application(tk.Tk):
         self.results = {}
         self.events = queue.Queue()
         self.cancelled = threading.Event()
-        self.status = tk.StringVar(value="Dodaj PDF lub TXT i wybierz lokalny model.")
+        self.status = tk.StringVar(value="Dodaj PDF, TXT, DOCX lub XLSX i wybierz lokalny model.")
         self.source, self.target = tk.StringVar(value="en"), tk.StringVar(value="pl")
         self.models = {}
         self.model = tk.StringVar()
@@ -96,7 +98,7 @@ class Application(tk.Tk):
         return text
 
     def add(self):
-        for name in filedialog.askopenfilenames(filetypes=[("Dokumenty", "*.pdf *.txt")]):
+        for name in filedialog.askopenfilenames(filetypes=[("Dokumenty", "*.pdf *.txt *.docx *.xlsx")]):
             path = Path(name)
             if path not in self.files:
                 self.files.append(path)
@@ -212,14 +214,17 @@ class Application(tk.Tk):
             for widget in (self.original, self.translation, self.findings):
                 self.fill(widget, "")
             return
+        location = "Pozycja" if result.office_digest else "Strona"
         for index, item in enumerate(result.segments, 1):
             marker = "✓" if item.approved else "!" if item.notes else " "
-            self.fragments.insert("end", f"{marker}  Strona {item.page} · fragment {index}")
+            self.fragments.insert("end", f"{marker}  {location} {item.page} · fragment {index}")
         self.fill(self.original, self.format_segments(result, "original"))
         self.fill(self.translation, self.format_segments(result, "translation"))
-        notes = [f"Fragment {index} · strona {item.page} · {note}"
+        notes = [f"Fragment {index} · {location.lower()} {item.page} · {note}"
                  for index, item in enumerate(result.segments, 1) for note in item.notes]
         notes.extend(f"Strona {page} — brak tekstu, wymagane OCR." for page in result.missing)
+        if result.office_digest:
+            notes.append("Kopia Office tłumaczy proste akapity i komórki tekstowe. Pola i złożone fragmenty pomija.")
         self.fill(self.findings, "\n".join(notes) or "Kontrola automatyczna nie zgłosiła uwag.")
         self.status.set(
             f"Odczyt {result.read_seconds:.2f} s   ·   OCR {result.ocr_seconds:.2f} s   ·   "
@@ -251,7 +256,8 @@ class Application(tk.Tk):
             return
         item = result.segments[index]
         dialog = tk.Toplevel(self)
-        dialog.title(f"Strona {item.page} · fragment {index + 1}")
+        location = "Pozycja" if result.office_digest else "Strona"
+        dialog.title(f"{location} {item.page} · fragment {index + 1}")
         dialog.transient(self)
         dialog.grab_set()
         dialog.geometry("900x470")
@@ -295,7 +301,8 @@ class Application(tk.Tk):
         previous = None
         for item in result.segments:
             if item.page != previous:
-                output.append(f"Strona {item.page}")
+                location = "Pozycja" if result.office_digest else "Strona"
+                output.append(f"{location} {item.page}")
                 previous = item.page
             output.append(getattr(item, field))
         return "\n\n".join(output)
@@ -304,21 +311,27 @@ class Application(tk.Tk):
         result = self.results.get(self.selected())
         if not result:
             return
+        source = self.selected()
+        extension = source.suffix.lower()
+        formats = [("Tekst", "*.txt"), ("PDF tekstowy", "*.pdf"), ("Raport kontroli", "*.csv")]
+        if extension in TYPES:
+            formats.insert(0, ("Kopia Office", "*" + extension))
         name = filedialog.asksaveasfilename(
-            defaultextension=".txt",
-            filetypes=[("Tekst", "*.txt"), ("PDF tekstowy", "*.pdf"), ("Raport kontroli", "*.csv")],
+            defaultextension=extension if extension in TYPES else ".txt", filetypes=formats,
         )
         if not name:
             return
         try:
             path = Path(name)
-            if path.suffix.lower() == ".pdf":
+            if path.suffix.lower() in TYPES:
+                write_office(source, path, result.segments, result.office_digest)
+            elif path.suffix.lower() == ".pdf":
                 write_pdf(path, result)
             elif path.suffix.lower() == ".csv":
                 write_report(path, result)
             else:
                 path.write_text(self.format_segments(result, "translation"), encoding="utf-8")
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, BadZipFile) as error:
             messagebox.showerror("Eksport", str(error))
 
 
@@ -342,6 +355,14 @@ def main():
                 assert any("pomp" in value.casefold() for value in translations), translations
                 write_pdf(ROOT / "smoke-export.pdf", result)
                 write_report(ROOT / "smoke-report.csv", result)
+                for extension in TYPES:
+                    source_file = ROOT / ("fixture" + extension)
+                    office_result = translate_file(
+                        source_file, "en", "pl", "translategemma:4b",
+                        ROOT / "data" / "memory.sqlite", lambda _: None, lambda: False,
+                    )
+                    write_office(source_file, ROOT / ("smoke-export" + extension),
+                                 office_result.segments, office_result.office_digest)
                 status.write_text(json.dumps({"text": translations, "read_seconds": result.read_seconds,
                                               "ocr_seconds": result.ocr_seconds,
                                               "translation_seconds": result.translation_seconds},

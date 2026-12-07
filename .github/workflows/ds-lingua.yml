@@ -5,7 +5,7 @@ on:
     paths: ['technical-translator/**', '.github/workflows/ds-lingua.yml']
   workflow_dispatch:
 concurrency:
-  group: ds-lingua-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -21,12 +21,14 @@ jobs:
       - name: Freeze desktop app and stage a PDF fixture
         shell: pwsh
         run: |
-          python -m pip install -r technical-translator/requirements.txt pyinstaller==6.22.3
+          python -m pip install -r technical-translator/requirements.txt pyinstaller==6.22.3 python-docx==1.2.0 openpyxl==3.1.5
           if ($LASTEXITCODE) { throw 'Dependency installation failed' }
           python -m unittest discover -s technical-translator -p 'test_*.py'
           if ($LASTEXITCODE) { throw 'Quality regression tests failed' }
           python -m PyInstaller --noconfirm --onedir --windowed --name 'DS-Lingua' --collect-all pypdfium2_raw technical-translator/app.py
           if ($LASTEXITCODE) { throw 'Desktop build failed' }
+          python technical-translator/collect_notices.py dist/DS-Lingua
+          if ($LASTEXITCODE) { throw 'License inventory failed' }
           python technical-translator/make_smoke_pdf.py dist/DS-Lingua/fixture.pdf
           if ($LASTEXITCODE) { throw 'Fixture creation failed' }
           $process = Start-Process dist/DS-Lingua/DS-Lingua.exe -PassThru -ArgumentList --gui-smoke-test
@@ -96,7 +98,7 @@ jobs:
           if ($LASTEXITCODE -or 'eng' -notin $languages -or 'deu' -notin $languages -or 'pol' -notin $languages) {
             throw 'OCR language data is missing'
           }
-      - name: Translate a PDF with text pages and a scan using the packaged local model
+      - name: Test relocated PDF, OCR and Office translation with blocked external networking
         shell: pwsh
         run: |
           Move-Item dist/DS-Lingua 'dist/DS Lingua test'
@@ -117,11 +119,14 @@ jobs:
               throw 'PDF smoke test timed out'
             }
             Get-Content "$root/smoke.json"
-            if ($process.ExitCode) { throw 'PDF smoke test failed' }
+            if ($process.ExitCode) { throw 'Document smoke test failed' }
+            $env:PYTHONPATH = Join-Path $PWD 'technical-translator'
+            python -c "from pathlib import Path; import sys; from test_office import verify_outputs; verify_outputs(Path(sys.argv[1])); print('DOCX and XLSX verified')" "$root"
+            if ($LASTEXITCODE) { throw 'Office outputs failed validation' }
             $remaining = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) })
             if ($remaining.Count) { throw "Processes left after exit: $($remaining.Name)" }
-            Copy-Item "$root/smoke.json","$root/smoke-export.pdf","$root/smoke-report.csv" .
-            Remove-Item "$root/fixture.pdf","$root/smoke.json","$root/smoke-export.pdf","$root/smoke-report.csv","$root/data" -Recurse -Force
+            Copy-Item "$root/smoke.json","$root/smoke-export.*","$root/smoke-report.csv" .
+            Remove-Item "$root/fixture.*","$root/smoke.json","$root/smoke-export.*","$root/smoke-report.csv","$root/data" -Recurse -Force
           } finally {
             Remove-NetFirewallRule -Group $group -ErrorAction SilentlyContinue
             Move-Item $root dist/DS-Lingua
@@ -146,6 +151,8 @@ jobs:
             benchmark.json
             smoke-export.pdf
             smoke-report.csv
+            smoke-export.docx
+            smoke-export.xlsx
             dist/DS-Lingua/smoke.json
             dist/DS-Lingua/data/ollama.log
           if-no-files-found: warn

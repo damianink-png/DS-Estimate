@@ -9,7 +9,7 @@ from xml.sax.saxutils import escape
 def write_report(path, result):
     with path.open("w", encoding="utf-8-sig", newline="") as file:
         writer = csv.writer(file, delimiter=";")
-        writer.writerow(("Strona", "Oryginał", "Tłumaczenie", "Zatwierdzono", "Uwagi"))
+        writer.writerow(("Pozycja" if result.office_digest else "Strona", "Oryginał", "Tłumaczenie", "Zatwierdzono", "Uwagi"))
         for item in result.segments:
             # Keep document content inert when a review CSV is opened in a spreadsheet.
             cells = [
@@ -43,7 +43,8 @@ def write_pdf(path, result):
     previous = None
     for item in result.segments:
         if item.page != previous:
-            content.append(Paragraph(f"Strona źródłowa {item.page}", heading))
+            location = "Pozycja źródłowa" if result.office_digest else "Strona źródłowa"
+            content.append(Paragraph(f"{location} {item.page}", heading))
             previous = item.page
         for line in item.translation.splitlines():
             content.append(Paragraph(escape(line), body) if line.strip() else Spacer(1, 7))

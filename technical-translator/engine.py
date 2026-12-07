@@ -16,6 +16,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 from pypdf import PdfReader
 
+from office import TYPES, fingerprint, read_office
 from quality import (LANGUAGES, findings, instruction_retry, protect_terms, relevant_terms,
                      restore_numeric_notation, restore_terms)
 
@@ -43,6 +44,7 @@ class TranslationResult:
     source: str
     target: str
     glossary: tuple = field(default_factory=tuple)
+    office_digest: str | None = None
 
 
 def request(route, payload=None):
@@ -55,9 +57,11 @@ def request(route, payload=None):
 def read_document(path):
     if path.suffix.lower() == ".txt":
         return [path.read_text(encoding="utf-8-sig")]
+    if path.suffix.lower() in TYPES:
+        return read_office(path)
     if path.suffix.lower() == ".pdf":
         return [page.extract_text(extraction_mode="layout") or "" for page in PdfReader(path).pages]
-    raise ValueError("Obsługiwane formaty to PDF i TXT.")
+    raise ValueError("Obsługiwane formaty to PDF, TXT, DOCX i XLSX.")
 
 
 def read_scan_pages(path, pages, source, progress, cancelled):
@@ -204,7 +208,10 @@ def translate_file(path, source, target, model, database, progress, cancelled,
         raise ValueError("Wybierz model z wagami zapisanymi lokalnie.")
     started = time.monotonic()
     progress("Odczyt dokumentu")
+    office_digest = fingerprint(path) if path.suffix.lower() in TYPES else None
     pages = read_document(path)
+    if office_digest and fingerprint(path) != office_digest:
+        raise ValueError("Dokument zmienił się podczas odczytu.")
     read_time = time.monotonic() - started
     started = time.monotonic()
     if ocr and path.suffix.lower() == ".pdf" and any(not page.strip() for page in pages):
@@ -214,18 +221,21 @@ def translate_file(path, source, target, model, database, progress, cancelled,
         return None
     missing = [i for i, page in enumerate(pages, 1) if not page.strip()]
     if len(missing) == len(pages):
+        if path.suffix.lower() in TYPES:
+            raise ValueError("Plik Office nie zawiera prostych akapitów ani tekstowych komórek do tłumaczenia.")
         raise ValueError("Dokument nie ma warstwy tekstowej. Skan wymaga OCR.")
     if model_digest is None:
         models = request("/api/tags").get("models", [])
         model_digest = next((item.get("digest") for item in models if item["name"] == model and not item.get("remote_host")), None)
     chunks = [(page, text) for page, content in enumerate(pages, 1) for text in segments(content)]
-    result = TranslationResult([], missing, read_time, ocr_time, 0, 0, source, target, glossary)
+    result = TranslationResult([], missing, read_time, ocr_time, 0, 0, source, target, glossary, office_digest)
     started = time.monotonic()
     with closing(memory_connection(database)) as cache, cache:
         for index, (page, text) in enumerate(chunks, 1):
             if cancelled():
                 return None
-            progress(f"Tłumaczenie {index}/{len(chunks)} · strona {page}")
+            location = "strona" if path.suffix.lower() == ".pdf" else "pozycja"
+            progress(f"Tłumaczenie {index}/{len(chunks)} · {location} {page}")
             terms = relevant_terms(text, glossary)
             approval = cache.execute(
                 "SELECT translation FROM approved WHERE source_language = ? AND target_language = ? AND original = ?",
