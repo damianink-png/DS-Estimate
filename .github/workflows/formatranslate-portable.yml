@@ -74,6 +74,12 @@ jobs:
             $model = Invoke-RestMethod "http://$env:OLLAMA_HOST/api/show" -Method Post -ContentType application/json -Body '{"model":"translategemma:4b"}'
             if ($model.details.quantization_level -notmatch '^Q4') { throw 'Expected a Q4 model' }
             $model.details | ConvertTo-Json | Set-Content portable/notices/model-details.json
+            $tags = Invoke-RestMethod "http://$env:OLLAMA_HOST/api/tags"
+            $tag = $tags.models | Where-Object name -eq 'translategemma:4b'
+            if ($tag.digest -ne 'c49d986b0764f5881c476eb21435bb62b7abc62347aab3d4a6071e811be510a1') {
+              throw 'The downloaded model manifest does not match the tested digest'
+            }
+            $tag | ConvertTo-Json -Depth 10 | Set-Content portable/notices/model-manifest.json
           } finally {
             if (!$server.HasExited) { taskkill.exe /PID $server.Id /T /F }
           }
@@ -118,6 +124,11 @@ jobs:
           } finally {
             Remove-NetFirewallRule -Group $group -ErrorAction SilentlyContinue
           }
+          $failedDocuments = @()
+          foreach ($document in 'technical','drawing','scan') {
+            python formatranslate-portable/make_fixtures.py --verify --document $document 'Forma test przeniesiony'
+            if ($LASTEXITCODE -ne 0) { $failedDocuments += $document }
+          }
           if ($process.ExitCode -ne 0) {
             Get-ChildItem 'Forma test przeniesiony\data' -Recurse -Filter '*.log' | ForEach-Object {
               Write-Output $_.FullName
@@ -129,8 +140,10 @@ jobs:
           $loaded = Get-Content '.\Forma test przeniesiony\data\smoke-test.json' -Raw | ConvertFrom-Json
           $loaded | ConvertTo-Json -Depth 10
           if (@($loaded.models | Where-Object name -eq 'translategemma:4b').Count -ne 1) { throw 'Model is not loaded' }
-          python formatranslate-portable/make_fixtures.py --verify 'Forma test przeniesiony'
-          if ($LASTEXITCODE -ne 0) { throw 'Translated document validation failed' }
+          if ($failedDocuments.Count) { throw "Translated document validation failed: $failedDocuments" }
+          $root = (Resolve-Path 'Forma test przeniesiony').Path
+          $remaining = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) })
+          if ($remaining.Count) { throw "The launcher left helper processes running: $($remaining.Name)" }
       - name: Create the portable ZIP after successful translation tests
         shell: pwsh
         run: |
@@ -144,7 +157,7 @@ jobs:
           The Windows candidate uses the Sources, Sources-QtPDF and Sources-WindowsLinux archives.
           Ollama source revision and archive SHA-256 are in ollama-release.json.
           TranslateGemma weights are distributed under the Gemma Terms of Use.
-          Copyright 2026 Google LLC. Use of these model weights is subject to the Gemma Terms of Use.
+          Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms.
           https://ai.google.dev/gemma/terms
           https://ai.google.dev/gemma/prohibited_use_policy
           '@ | Set-Content "$folder/notices/SOURCES-AND-ATTRIBUTION.txt"
@@ -155,7 +168,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'ZIP creation failed' }
           } finally { Pop-Location }
           Get-Item $archive | Select-Object Name,Length
-          Get-FileHash $archive -Algorithm SHA256
+          "ZIP SHA-256: $((Get-FileHash $archive -Algorithm SHA256).Hash)"
       - uses: actions/upload-artifact@v4
         with:
           name: FormaTranslate-Portable-4B-Windows-x64
@@ -174,4 +187,9 @@ jobs:
             **/FormaTranslate-error.log
             **/smoke-test.json
             **/translation-tests.log
+            **/bridge-test.log
+            **/data/window.png
+            **/data/technical/**/*.json
+            **/data/drawing/**/*.json
+            **/data/scan/**/*.json
           if-no-files-found: warn
