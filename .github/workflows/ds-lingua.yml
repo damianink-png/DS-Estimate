@@ -1,0 +1,96 @@
+name: DS Lingua Windows x64
+on:
+  push:
+    branches: [technical-translator]
+    paths: ['technical-translator/**', '.github/workflows/ds-lingua.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Freeze desktop app and stage a PDF fixture
+        shell: pwsh
+        run: |
+          python -m pip install -r technical-translator/requirements.txt pyinstaller==6.22.3
+          if ($LASTEXITCODE) { throw 'Dependency installation failed' }
+          python -m PyInstaller --noconfirm --onedir --windowed --name 'DS-Lingua' --collect-all pypdfium2_raw technical-translator/app.py
+          if ($LASTEXITCODE) { throw 'Desktop build failed' }
+          python technical-translator/make_smoke_pdf.py dist/DS-Lingua/fixture.pdf
+          if ($LASTEXITCODE) { throw 'Fixture creation failed' }
+          $process = Start-Process dist/DS-Lingua/DS-Lingua.exe -PassThru -ArgumentList --gui-smoke-test
+          if (!$process.WaitForExit(30000) -or $process.ExitCode) { throw 'GUI smoke test failed' }
+      - name: Stage standalone Ollama and TranslateGemma weights
+        shell: pwsh
+        run: |
+          $root = (Resolve-Path dist/DS-Lingua).Path
+          $asset = 'https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-windows-amd64.zip'
+          curl.exe -fsSL --retry 3 $asset -o ollama.zip
+          if ($LASTEXITCODE) { throw 'Ollama download failed' }
+          if ((Get-FileHash ollama.zip).Hash -ne 'fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130') { throw 'Ollama SHA-256 mismatch' }
+          7z x ollama.zip "-o$root/ollama" -y
+          if ($LASTEXITCODE) { throw 'Ollama extraction failed' }
+          Remove-Item ollama.zip
+          $env:OLLAMA_HOST = '127.0.0.1:14521'
+          $env:OLLAMA_MODELS = Join-Path $root models
+          $env:OLLAMA_NO_CLOUD = '1'
+          $exe = Join-Path $root 'ollama/ollama.exe'
+          $server = Start-Process $exe serve -PassThru
+          try {
+            for ($i = 0; $i -lt 100; $i++) {
+              try {
+                Invoke-RestMethod "http://$env:OLLAMA_HOST/api/version" -TimeoutSec 2 | Out-Null
+                break
+              } catch { Start-Sleep -Milliseconds 250 }
+            }
+            & $exe pull translategemma:4b
+            if ($LASTEXITCODE) { throw 'Model download failed' }
+            $model = (Invoke-RestMethod "http://$env:OLLAMA_HOST/api/tags").models | Where-Object name -eq 'translategemma:4b'
+            if ($model.digest -ne 'c49d986b0764f5881c476eb21435bb62b7abc62347aab3d4a6071e811be510a1') { throw 'Model digest mismatch' }
+            & $exe show translategemma:4b --license | Set-Content "$root/TranslateGemma-LICENSE.txt"
+            if ($LASTEXITCODE) { throw 'Model license retrieval failed' }
+          } finally {
+            if (!$server.HasExited) { taskkill.exe /PID $server.Id /T /F }
+          }
+          curl.exe -fsSL 'https://raw.githubusercontent.com/ollama/ollama/v0.40.21/LICENSE' -o "$root/Ollama-LICENSE.txt"
+          if ($LASTEXITCODE) { throw 'Ollama license download failed' }
+          Copy-Item technical-translator/README.md "$root/README.md"
+      - name: Translate a two-page technical PDF using the packaged local model
+        shell: pwsh
+        run: |
+          $root = (Resolve-Path dist/DS-Lingua).Path
+          $process = Start-Process "$root/DS-Lingua.exe" -PassThru -ArgumentList --translate-smoke-test
+          if (!$process.WaitForExit(360000)) {
+            taskkill.exe /PID $process.Id /T /F
+            throw 'PDF smoke test timed out'
+          }
+          Get-Content "$root/smoke.json"
+          if ($process.ExitCode) { throw 'PDF smoke test failed' }
+          Copy-Item "$root/smoke.json" smoke.json
+          Remove-Item "$root/fixture.pdf","$root/smoke.json","$root/data" -Recurse -Force
+      - name: Create the portable archive
+        shell: pwsh
+        run: |
+          7z a -tzip -mx=1 DS-Lingua-Windows-x64.zip ./dist/DS-Lingua
+          if ($LASTEXITCODE) { throw 'ZIP build failed' }
+          Write-Host "ZIP bytes: $((Get-Item DS-Lingua-Windows-x64.zip).Length)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DS-Lingua-Windows-x64
+          path: DS-Lingua-Windows-x64.zip
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DS-Lingua-diagnostics
+          path: |
+            smoke.json
+            dist/DS-Lingua/smoke.json
+            dist/DS-Lingua/data/ollama.log
+          if-no-files-found: warn
