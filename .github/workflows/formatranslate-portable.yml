@@ -12,13 +12,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Acquire verified upstream application and Ollama archives
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           function Download($url, $file, $digest) {
-            curl.exe --fail --location --retry 3 --output $file $url
+            curl.exe --fail --silent --show-error --location --retry 3 --output $file $url
             if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
             if ($digest -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash $file -Algorithm SHA256).Hash -ne $digest) {
               throw "SHA-256 mismatch: $file"
@@ -74,9 +77,18 @@ jobs:
             if (!$server.HasExited) { taskkill.exe /PID $server.Id /T /F }
           }
           $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-          & $csc /nologo /target:winexe /platform:x64 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /out:portable/FormaTranslate.exe formatranslate-portable/Launcher.cs
+          $source = (Resolve-Path 'formatranslate-portable\Launcher.cs').Path
+          $target = Join-Path (Resolve-Path portable) FormaTranslate.exe
+          & $csc /nologo /target:winexe /platform:x64 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$target" $source
           if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
-      - name: Load bundled model from relocated folder
+      - name: Freeze the translation adapter
+        shell: pwsh
+        run: |
+          python -m pip install pyinstaller==6.22.3
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot install the build tools' }
+          python -m PyInstaller --onedir --name bridge --distpath portable formatranslate-portable/translation_bridge.py
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot freeze the local adapter' }
+      - name: Test model loading and translation from a relocated folder
         shell: pwsh
         run: |
           Move-Item portable 'Forma test przeniesiony'
