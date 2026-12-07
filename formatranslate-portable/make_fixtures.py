@@ -74,7 +74,7 @@ def verify(folder):
     }
     for name, tokens in expected.items():
         extension = "docx" if name == "scan" else "pdf"
-        outputs = list((folder / "data" / name).rglob(f"*.{extension}"))
+        outputs = list((folder / "data" / name).rglob(f"*.pl.{extension}"))
         if len(outputs) != 1:
             raise ValueError(f"{name}: expected one {extension}, found {len(outputs)}")
         if extension == "docx":
