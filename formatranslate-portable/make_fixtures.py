@@ -66,13 +66,15 @@ def scan(path):
     pdf.save()
 
 
-def verify(folder):
+def verify(folder, document):
     expected = {
         "technical": ("12.5 mm", "±0.1 mm", "ISO 2768", "DIN 6885"),
         "drawing": ("120 mm", "±0.1 mm", "S355", "ISO 2768"),
         "scan": ("12.5 mm", "±0.1 mm", "ISO 2768"),
     }
     for name, tokens in expected.items():
+        if document and name != document:
+            continue
         extension = "docx" if name == "scan" else "pdf"
         outputs = list((folder / "data" / name).rglob(f"*.pl.{extension}"))
         if len(outputs) != 1:
