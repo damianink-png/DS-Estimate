@@ -12,6 +12,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: grebocheck/FormaTranslate
+          ref: v0.17.0
+          path: upstream
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -47,6 +54,33 @@ jobs:
           $engine | Select-Object name,digest,browser_download_url | ConvertTo-Json | Set-Content portable/notices/ollama-release.json
           curl.exe --fail --location --retry 3 --output portable/notices/Ollama-LICENSE "https://raw.githubusercontent.com/ollama/ollama/$($release.tag_name)/LICENSE"
           if ($LASTEXITCODE -ne 0) { throw 'Cannot retrieve Ollama license' }
+      - name: Build patched FormaTranslate and stage verified PDF and OCR runtimes
+        shell: pwsh
+        run: |
+          python formatranslate-portable/patch_upstream.py upstream
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot patch the pinned FormaTranslate source' }
+          Push-Location upstream
+          try {
+            uv sync --locked --group build --python 3.12
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot install the locked application build dependencies' }
+            uv run --locked python scripts/build.py --desktop-only
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot compile FormaTranslate' }
+          } finally { Pop-Location }
+          $replacement = 'upstream/dist/Forma-windows-x86_64-desktop-only'
+          $compiled = "$replacement/Forma-windows-x86_64-desktop-only.exe"
+          if (!(Test-Path $compiled)) { throw 'Compiled desktop executable missing' }
+          $original = @(Get-ChildItem portable -Filter 'Forma-windows-x86_64*.exe')
+          if ($original.Count -ne 1) { throw 'Cannot identify original portable executable' }
+          Move-Item 'portable/_internal' 'portable-upstream-internal'
+          Move-Item "$replacement/_internal" 'portable/_internal'
+          foreach ($dir in 'runtimes','runtimes-meta') {
+            Move-Item "portable-upstream-internal/$dir" "portable/_internal/$dir"
+          }
+          if (Test-Path 'portable-upstream-internal/legal') {
+            Move-Item 'portable-upstream-internal/legal' 'portable/notices/upstream-windows-runtime'
+          }
+          Remove-Item 'portable-upstream-internal' -Recurse -Force
+          Copy-Item $compiled $original[0].FullName -Force
       - name: Stage TranslateGemma and compile launcher
         shell: pwsh
         run: |
@@ -100,7 +134,7 @@ jobs:
         run: |
           python -m pip install reportlab==4.4.0 Pillow==11.3.0 pypdf==6.0.0
           if ($LASTEXITCODE -ne 0) { throw 'Cannot install fixture tools' }
-          python -m pip install git+https://github.com/grebocheck/FormaTranslate.git@v0.17.0
+          python -m pip install ./upstream
           if ($LASTEXITCODE -ne 0) { throw 'Cannot install the diagnostic CLI on the runner' }
           python formatranslate-portable/make_fixtures.py portable/ci-fixtures
           if ($LASTEXITCODE -ne 0) { throw 'Cannot generate fixtures' }
@@ -153,7 +187,7 @@ jobs:
           $folder = 'Forma test przeniesiony'
           Copy-Item "$folder/data/smoke-test.json","$folder/data/translation-tests.log" .
           Remove-Item "$folder/data","$folder/ci-fixtures" -Recurse -Force
-          Copy-Item 'formatranslate-portable/Launcher.cs','formatranslate-portable/translation_bridge.py' "$folder/notices"
+          Copy-Item 'formatranslate-portable/Launcher.cs','formatranslate-portable/translation_bridge.py','formatranslate-portable/patch_upstream.py' "$folder/notices"
           @'
           Upstream FormaTranslate v0.17.0 corresponding sources and notices:
           https://github.com/grebocheck/FormaTranslate/releases/tag/v0.17.0
