@@ -21,7 +21,62 @@ def model_request(engine, suffix, payload):
         return json.load(response)
 
 
-def translate(engine, source, target, text):
+NUMBER = re.compile(r"[±+−-]?\d+(?:[.,]\d+)*")
+MARKER = re.compile(r"</?(?:r\d+|k\d+|style|b|code)\b[^<>]*>|__FORMA_LOCK_\d+__|\{\{\d+\}\}")
+TECHNICAL = re.compile(
+    MARKER.pattern + r"|\b(?:ISO|EN|DIN)\s+(?:ISO\s+|EN\s+)?\d+(?:[-:]\d+)*"
+    r"|[±+−-]?\d+(?:[.,]\d+)*(?:[ \u00a0]*(?:mm|cm|km|m|kg|N·m|Nm|kN|N|MPa|kPa|Pa|bar|°C|kW|W|Hz|rpm|%)(?!\w))?"
+)
+
+
+def normalize_numbers(source, result):
+    original = NUMBER.findall(source)
+    output = NUMBER.findall(result)
+    if [value.replace(",", ".") for value in original] != [value.replace(",", ".") for value in output]:
+        return None
+    values = iter(original)
+    return NUMBER.sub(lambda _: next(values), result)
+
+
+def translate(engine, source, target, text, glossary=None):
+    if (source == target or not text.strip() or
+            not any(character.isalpha() for character in TECHNICAL.sub("", text))):
+        return text
+    translated = infer(engine, source, target, text)
+    normalized = normalize_numbers(text, translated)
+    if (normalized is not None and MARKER.findall(text) == MARKER.findall(normalized)
+            and all(value in normalized for value in TECHNICAL.findall(text))
+            and not glossary):
+        return normalized
+
+    # A model may edit a formatting tag or a protected label. In that case,
+    # translate only between the original markers and quantities.
+    glossary = {key: value for key, value in (glossary or {}).items() if key and value}
+    terms = [r"(?<!\w)" + re.escape(key) + r"(?!\w)"
+             for key in sorted(glossary, key=len, reverse=True)]
+    pattern = re.compile("|".join((TECHNICAL.pattern, *terms)))
+    result = []
+    position = 0
+    for match in pattern.finditer(text):
+        result.append(translate_fragment(engine, source, target, text[position:match.start()]))
+        result.append(glossary.get(match[0], match[0]))
+        position = match.end()
+    result.append(translate_fragment(engine, source, target, text[position:]))
+    return "".join(result)
+
+
+def translate_fragment(engine, source, target, text):
+    core = text.strip()
+    if not any(character.isalpha() for character in core):
+        return text
+    start = len(text) - len(text.lstrip())
+    translated = infer(engine, source, target, core)
+    if NUMBER.search(translated) or MARKER.search(translated):
+        raise ValueError("TranslateGemma introduced a number or formatting marker.")
+    return text[:start] + translated + text[start + len(core):]
+
+
+def infer(engine, source, target, text):
     if source not in (*LANGUAGES, "auto") or target not in LANGUAGES:
         raise ValueError("This translation requires an English, Polish or German target.")
     if source == target or not text.strip():
@@ -89,7 +144,8 @@ def completion(engine, body):
     if isinstance(job, dict) and isinstance(job.get("segments"), list) and "drafts" not in job:
         result = {"segments": [
             {"id": item["id"], "text": translate(
-                engine, job["source_language"], job["target_language"], item["text"]
+                engine, job["source_language"], job["target_language"], item["text"],
+                job.get("authoritative_glossary") or job.get("glossary")
             )} for item in job["segments"]
         ]}
         return chat_response(json.dumps(result, ensure_ascii=False))
