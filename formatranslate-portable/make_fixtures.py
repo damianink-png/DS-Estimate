@@ -81,8 +81,8 @@ def verify(folder, document):
             raise ValueError(f"{name}: expected one {extension}, found {len(outputs)}")
         if extension == "docx":
             with ZipFile(outputs[0]) as archive:
-                document = ElementTree.fromstring(archive.read("word/document.xml"))
-                text = " ".join(node.text or "" for node in document.findall(
+                root = ElementTree.fromstring(archive.read("word/document.xml"))
+                text = " ".join(node.text or "" for node in root.findall(
                     ".//{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"))
         else:
             original = PdfReader(folder / "ci-fixtures" / f"{name}.pdf")
@@ -104,7 +104,13 @@ def verify(folder, document):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
-    folder = parser.parse_args().directory
+    parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--document", choices=("technical", "drawing", "scan"))
+    args = parser.parse_args()
+    folder = args.directory
+    if args.verify:
+        verify(folder, args.document)
+        return
     folder.mkdir(parents=True, exist_ok=True)
     technical(folder / "technical.pdf")
     drawing(folder / "drawing.pdf")
