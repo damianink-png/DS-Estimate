@@ -1,6 +1,7 @@
 """Generate pinned public test cases for the coating and drawing re-audit."""
 
 import json
+import sys
 
 WBDG = "https://www.wbdg.org/FFC/DOD/UFGS/"
 WSDOT = "https://wsdot.wa.gov/publications/fulltext/Standards/english/PDF/"
@@ -22,4 +23,7 @@ if __name__ == "__main__":
                               sha=sha, first=page, last=page + 5, drawing=False))
     for case, url, sha in DRAWINGS:
         cases.append(dict(case=case, url=WSDOT + url, sha=sha, first=1, last=1, drawing=True))
+    if len(sys.argv) > 1 and sys.argv[1] == "focused":
+        focused = {"paints-33", "paints-45", "paints-51", "paints-57", "wsdot-anchor", "wsdot-support"}
+        cases = [case for case in cases if case["case"] in focused]
     print(json.dumps({"include": cases}, separators=(",", ":")))

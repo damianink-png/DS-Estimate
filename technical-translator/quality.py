@@ -43,6 +43,25 @@ COATING_TERMS = (
     ("(semi gloss)", "(półpołysk)"),
     ("do not paint the sealing face", "nie malować powierzchni uszczelniającej"),
 )
+FINISHES = re.compile(
+    r"\((?:gloss|flat|semi[ -]?gloss|eggshell|satin|velvet)\)", re.IGNORECASE,
+)
+POLISH_FINISHES = re.compile(
+    r"\((?:połysk|błyszcz\w*|połyskliw\w*|mat\w*|półmat\w*|półpołysk|satyn\w*)\)", re.IGNORECASE,
+)
+COPPER_PRIMER = re.compile(
+    r"\b(?P<noun>farba|farby|farbę|farbą|farb|grunt|gruntu|gruntów|grunty|podkład|podkładu|podkładów|podkłady)[ \t]+na bazie miedzi\b",
+    re.IGNORECASE,
+)
+ZINC_FORMS = {
+    "farba": "grunt wysokocynkowy", "farby": "grunty wysokocynkowe",
+    "farbę": "grunt wysokocynkowy", "farbą": "gruntem wysokocynkowym",
+    "farb": "gruntów wysokocynkowych", "grunt": "grunt wysokocynkowy",
+    "gruntu": "gruntu wysokocynkowego", "gruntów": "gruntów wysokocynkowych",
+    "grunty": "grunty wysokocynkowe", "podkład": "podkład wysokocynkowy",
+    "podkładu": "podkładu wysokocynkowego", "podkładów": "podkładów wysokocynkowych",
+    "podkłady": "podkłady wysokocynkowe",
+}
 OCR_REVIEW = "Tekst z OCR · porównaj wymiary, znaki i oznaczenia z obrazem źródłowym."
 OCR_SYMBOLS = re.compile(r"@(?=\s*\d)|\bSa[ \t]*2[ \t]*%|(?<=\d)[ \t]+\+[ \t]*\d", re.IGNORECASE)
 
@@ -142,7 +161,9 @@ def restore_terms(text, replacements):
 
 
 def normalized_value(value):
-    return re.sub(r"\s+", "", value).replace(",", ".").replace("−", "-")
+    # A space between digits separates the whole number from a mixed fraction.
+    value = re.sub(r"(?<=\d)[ \t]+(?=\d)", "\x1f", value)
+    return re.sub(r"[^\S\x1f]+", "", value).replace(",", ".").replace("−", "-")
 
 
 def canonical_measure(match):
@@ -167,12 +188,33 @@ def repair_mils(source, translated):
     def preserve(match):
         number, unit = canonical_measure(match)
         candidates = original.get(number, {})
-        if unit == "in" and set(candidates) == {"mil"}:
+        if unit in ("in", "mil") and set(candidates) == {"mil"}:
             leading = len(match[0]) - len(match[0].lstrip())
             return match[0][:leading] + candidates["mil"]
         return match[0]
 
     return MEASURE.sub(preserve, translated)
+
+
+def repair_coating_terms(source, translated, src, dst):
+    """Repair known false friends only when the source has an unambiguous counterpart."""
+    if (src, dst) != ("en", "pl"):
+        return translated
+    gloss = [m[0].casefold() for m in FINISHES.finditer(source)]
+    candidates = POLISH_FINISHES.findall(translated)
+    if gloss and set(gloss) == {"(gloss)"} and len(gloss) == len(candidates):
+        translated = POLISH_FINISHES.sub("(połysk)", translated)
+
+    film_terms = list(re.finditer(r"\b(?:dry[ \t]+|wet[ \t]+)?film[ \t]+thickness\b", source, re.I))
+    wrong_film = re.compile(r"\bgrubość filmu\b", re.I)
+    if (film_terms and all(term[0].lower().startswith("dry") for term in film_terms)
+            and len(wrong_film.findall(translated)) == len(film_terms)):
+        translated = wrong_film.sub("grubość suchej powłoki", translated)
+
+    zinc = re.findall(r"\bzinc-rich[ \t]+primers?\b", source, re.I)
+    if zinc and not re.search(r"\bcopper\b", source, re.I) and len(COPPER_PRIMER.findall(translated)) == len(zinc):
+        translated = COPPER_PRIMER.sub(lambda term: ZINC_FORMS[term["noun"].casefold()], translated)
+    return translated
 
 
 def restore_numeric_notation(source, translated):
@@ -223,7 +265,12 @@ def findings(source, translated, src, dst, terms=()):
         if counts[0] != counts[1]:
             notes.append(f"Sprawdź, czy zachowano sens polecenia · {name}.")
     for original, preferred in terms:
-        if not contains(translated, preferred):
+        approved_zinc_form = (
+            original in ("zinc-rich primer", "zinc-rich primers")
+            and preferred in ("grunt wysokocynkowy", "grunty wysokocynkowe")
+            and re.search(r"\bgrunt\w*[ \t]+wysokocynkow\w*\b", translated, re.IGNORECASE)
+        )
+        if not approved_zinc_form and not contains(translated, preferred):
             notes.append(f"Sprawdź termin ze słownika · {original} → {preferred}.")
     return tuple(notes)
 

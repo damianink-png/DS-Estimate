@@ -19,7 +19,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from pypdf import PdfReader
 
 from office import TYPES, fingerprint, read_office
-from quality import (LANGUAGES, MEASURE, OCR_REVIEW, OCR_SYMBOLS, checks, coating_terms, findings, instruction_retry, protect_terms, relevant_terms, repair_mils,
+from quality import (LANGUAGES, MEASURE, OCR_REVIEW, OCR_SYMBOLS, checks, coating_terms, findings, instruction_retry, protect_terms, relevant_terms, repair_coating_terms, repair_mils,
                      restore_numeric_notation, restore_terms)
 
 LOCAL = "http://127.0.0.1:11434"
@@ -195,6 +195,7 @@ def translate_checked(text, source, target, model, terms=(), retry=True, initial
     if initial is None:
         initial = translate_segment(cleaned, source, target, model, terms)
     candidate = restore_numeric_notation(text, repair_mils(text, initial))
+    candidate = repair_coating_terms(text, candidate, source, target)
     notes = findings(text, candidate, source, target, terms)
     if not notes or not retry:
         return candidate, notes
@@ -211,7 +212,8 @@ def translate_checked(text, source, target, model, terms=(), retry=True, initial
         restored = restore_terms(retry_text, markers)
         if restored is None:
             return candidate, notes
-        alternative = restore_numeric_notation(text, restored)
+        alternative = restore_numeric_notation(text, repair_mils(text, restored))
+        alternative = repair_coating_terms(text, alternative, source, target)
     except (OSError, ValueError):
         return candidate, notes
     alternative_notes = findings(text, alternative, source, target, terms)
@@ -312,7 +314,7 @@ def translate_file(path, source, target, model, database, progress, cancelled,
                 (source, target, text),
             ).fetchone()
             key = hashlib.sha256(json.dumps(
-                [4, model, model_digest, source, target, text, terms, retry], ensure_ascii=False
+                [5, model, model_digest, source, target, text, terms, retry], ensure_ascii=False
             ).encode("utf-8")).hexdigest()
             cached = cache.execute("SELECT text FROM translations WHERE key = ?", (key,)).fetchone() if model_digest else None
             failed = False

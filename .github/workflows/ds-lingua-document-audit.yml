@@ -4,6 +4,12 @@ on:
     branches: [technical-translator]
     paths: ['validation/ds-lingua/**', '.github/workflows/ds-lingua-document-audit.yml']
   workflow_dispatch:
+    inputs:
+      scope:
+        type: choice
+        description: Excerpts to translate
+        options: [full, focused]
+        default: full
 permissions:
   contents: read
 jobs:
@@ -14,7 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: corpus
-        run: echo "matrix=$(python3 validation/ds-lingua/corpus.py)" >> "$GITHUB_OUTPUT"
+        env:
+          AUDIT_SCOPE: ${{ inputs.scope || 'full' }}
+        run: echo "matrix=$(python3 validation/ds-lingua/corpus.py "$AUDIT_SCOPE")" >> "$GITHUB_OUTPUT"
   translate:
     needs: plan
     runs-on: windows-2022

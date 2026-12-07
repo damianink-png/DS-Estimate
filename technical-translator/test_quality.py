@@ -67,6 +67,21 @@ class QualityTest(unittest.TestCase):
         self.assertEqual(engine.repair_mils("5.25 mils", "5.25 cala"), "5.25 mils")
         self.assertEqual(engine.repair_mils('5.25 mils, 5.25"', "5.25 cala"), "5.25 cala")
 
+    def test_grounded_coating_repairs_and_ambiguous_finish(self):
+        source = "Dry film thickness: 5.25 mils. Appearance: (Gloss)."
+        with patch.object(engine, "translate_segment", return_value="Grubość filmu: 5,25 cala. Wygląd: (Matowy)."):
+            translated, notes = engine.translate_checked(source, "en", "pl", "test", retry=False)
+        self.assertIn("grubość suchej powłoki: 5.25 mils", translated)
+        self.assertIn("(połysk)", translated)
+        self.assertFalse(notes)
+        self.assertEqual(engine.repair_coating_terms(
+            "Use zinc-rich primers.", "Użyj farb na bazie miedzi.", "en", "pl"
+        ), "Użyj gruntów wysokocynkowych.")
+        self.assertEqual(engine.repair_coating_terms(
+            "Paint finish (Flat) and (Gloss)", "(Mat) i (Mat)", "en", "pl"
+        ), "(Mat) i (Mat)")
+        self.assertTrue(findings('1 1/4" clamping bolts', '11/4" śruby mocujące', "en", "pl"))
+
     def test_rotated_pdf_text_and_drawing_annotation_order(self):
         from reportlab.pdfgen.canvas import Canvas
 

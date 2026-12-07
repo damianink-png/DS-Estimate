@@ -10,10 +10,10 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from zipfile import BadZipFile
 
-from engine import approve, translate_file
+from engine import approve, translate_checked, translate_file
 from export import write_pdf, write_report
 from office import TYPES, write_office
-from quality import findings, load_glossary, relevant_terms
+from quality import coating_terms, findings, load_glossary, relevant_terms
 from runtime import local_runtime, models
 
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
@@ -360,6 +360,18 @@ def main():
                 assert any(item.source_notes for item in result.segments if item.page == 3), "OCR review status missing"
                 assert {item.page for item in result.segments} == {1, 2, 3} and not result.missing and not issues, (translations, result.missing, issues)
                 assert any("pomp" in value.casefold() for value in translations), translations
+                checks = {}
+                glossary = coating_terms("en", "pl", ())
+                examples = (
+                    ("Dry film thickness: 5.25 mils. Appearance: (Gloss).",
+                     ("grubość suchej powłoki", "5.25 mils", "(połysk)")),
+                    ("Use zinc-rich primers on steel.", ("wysokocynkow",)),
+                )
+                for original, expected in examples:
+                    text, notes = translate_checked(original, "en", "pl", "translategemma:4b",
+                                                    relevant_terms(original, glossary))
+                    assert all(value in text.casefold() for value in expected), (original, text, notes)
+                    checks[original] = text
                 write_pdf(ROOT / "smoke-export.pdf", result)
                 write_report(ROOT / "smoke-report.csv", result)
                 for extension in TYPES:
@@ -372,7 +384,8 @@ def main():
                                  office_result.segments, office_result.office_digest)
                 status.write_text(json.dumps({"text": translations, "read_seconds": result.read_seconds,
                                               "ocr_seconds": result.ocr_seconds,
-                                              "translation_seconds": result.translation_seconds},
+                                              "translation_seconds": result.translation_seconds,
+                                              "coating_checks": checks},
                                              ensure_ascii=False), encoding="utf-8")
             except Exception as error:
                 status.write_text(json.dumps({"error": str(error)}), encoding="utf-8")
