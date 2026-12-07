@@ -4,6 +4,9 @@ on:
     branches: [technical-translator]
     paths: ['technical-translator/**', '.github/workflows/ds-lingua.yml']
   workflow_dispatch:
+concurrency:
+  group: ds-lingua-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -55,6 +58,13 @@ jobs:
             if ($model.digest -ne 'c49d986b0764f5881c476eb21435bb62b7abc62347aab3d4a6071e811be510a1') { throw 'Model digest mismatch' }
             & $exe show translategemma:4b --license | Set-Content "$root/TranslateGemma-LICENSE.txt"
             if ($LASTEXITCODE) { throw 'Model license retrieval failed' }
+            & $exe pull qwen2.5:1.5b
+            if ($LASTEXITCODE) { throw 'Comparison model download failed' }
+            python technical-translator/benchmark.py
+            if ($LASTEXITCODE) { throw 'Local model comparison failed' }
+            Get-Content benchmark.json
+            & $exe rm qwen2.5:1.5b
+            if ($LASTEXITCODE) { throw 'Comparison model cleanup failed' }
           } finally {
             if (!$server.HasExited) { taskkill.exe /PID $server.Id /T /F }
           }
@@ -91,6 +101,7 @@ jobs:
           name: DS-Lingua-diagnostics
           path: |
             smoke.json
+            benchmark.json
             dist/DS-Lingua/smoke.json
             dist/DS-Lingua/data/ollama.log
           if-no-files-found: warn

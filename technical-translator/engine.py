@@ -52,9 +52,15 @@ def read_scan_pages(path, pages, source, progress, cancelled):
             if text.strip():
                 continue
             progress(f"OCR · strona {index + 1}")
-            with document[index] as page:
-                with page.render(scale=3) as bitmap:
+            page = document[index]
+            try:
+                bitmap = page.render(scale=3)
+                try:
                     bitmap.to_pil().save(image)
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
             result = subprocess.run(
                 [executable, str(image), "stdout", "-l", language],
                 capture_output=True, encoding="utf-8", errors="replace", timeout=120,
