@@ -29,11 +29,11 @@ jobs:
           }
           $forma = 'https://github.com/grebocheck/FormaTranslate/releases/download/v0.17.0'
           Download "$forma/FormaTranslate-0.17.0-windows-x86_64-candidate.zip" forma.zip '1bd6bee6b39987e4b8c94454f83b572c2c26f8566381ea9ad647328c426c5ec7'
-          $release = gh api repos/ollama/ollama/releases/latest | ConvertFrom-Json
+          $release = gh api repos/ollama/ollama/releases/tags/v0.40.21 | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve Ollama release' }
           $engine = $release.assets | Where-Object name -eq 'ollama-windows-amd64.zip'
           if (!$engine -or !$engine.digest) { throw 'Missing Ollama asset or digest' }
-          Download $engine.browser_download_url ollama.zip ($engine.digest -replace '^sha256:', '')
+          Download $engine.browser_download_url ollama.zip 'fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130'
           7z x forma.zip -oforma-stage -y
           if ($LASTEXITCODE -ne 0) { throw 'Cannot extract FormaTranslate' }
           $exe = @(Get-ChildItem forma-stage -Recurse -Filter 'Forma-windows-x86_64*.exe')
@@ -101,9 +101,14 @@ jobs:
         run: |
           Move-Item portable 'Forma test przeniesiony'
           $group = "FormaTranslate-test-$env:GITHUB_RUN_ID"
+          $remote = @(
+            '1.0.0.0/8','2.0.0.0/7','4.0.0.0/6','8.0.0.0/5','16.0.0.0/4',
+            '32.0.0.0/3','64.0.0.0/3','96.0.0.0/4','112.0.0.0/5','120.0.0.0/6',
+            '124.0.0.0/7','126.0.0.0/8','128.0.0.0/2','192.0.0.0/3','2000::/3'
+          )
           try {
             foreach ($exe in Get-ChildItem 'Forma test przeniesiony' -Recurse -Filter '*.exe') {
-              New-NetFirewallRule -DisplayName $exe.Name -Group $group -Program $exe.FullName -Direction Outbound -Action Block -RemoteAddress '0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::/0' | Out-Null
+              New-NetFirewallRule -DisplayName $exe.Name -Group $group -Program $exe.FullName -Direction Outbound -Action Block -RemoteAddress $remote | Out-Null
             }
             $process = Start-Process '.\Forma test przeniesiony\FormaTranslate.exe' -ArgumentList '--smoke-test' -PassThru
             if (!$process.WaitForExit(3000000)) {
@@ -114,6 +119,10 @@ jobs:
             Remove-NetFirewallRule -Group $group -ErrorAction SilentlyContinue
           }
           if ($process.ExitCode -ne 0) {
+            Get-ChildItem 'Forma test przeniesiony\data' -Recurse -Filter '*.log' | ForEach-Object {
+              Write-Output $_.FullName
+              Get-Content $_.FullName -Tail 30
+            }
             Get-Content '.\Forma test przeniesiony\FormaTranslate-error.log'
             throw 'Launcher smoke test failed'
           }
