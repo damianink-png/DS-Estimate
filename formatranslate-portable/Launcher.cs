@@ -133,6 +133,7 @@ internal static class Launcher
                 {
                     File.WriteAllText(Path.Combine(data, "smoke-test.json"), Request(url + "/api/ps", null, 1000));
                     TestTranslations(data, environment);
+                    TestDocuments(data, environment);
                     return;
                 }
                 label.Text = "TranslateGemma 4B jest gotowa do tłumaczenia.";
@@ -142,6 +143,8 @@ internal static class Launcher
                     Thread.Sleep(1000);
                     status.Hide();
                     app.WaitForExit();
+                    if (app.ExitCode != 0)
+                        throw new InvalidOperationException("FormaTranslate zakończyła pracę z kodem " + app.ExitCode);
                 }
             }
         }
@@ -203,6 +206,34 @@ internal static class Launcher
                 throw new InvalidOperationException("Niepoprawny wynik testu: " + pair + Environment.NewLine + translated);
             File.AppendAllText(Path.Combine(data, "translation-tests.log"), pair + ": " + translated + Environment.NewLine);
         }
+    }
+
+    private static void TestDocuments(string data, Dictionary<string, string> environment)
+    {
+        string fixtures = Path.Combine(Root, "ci-fixtures");
+        if (!Directory.Exists(fixtures)) return;
+        var failures = new List<string>();
+        foreach (string name in new[] {"technical", "drawing", "scan"})
+        {
+            string source = Path.Combine(fixtures, name + ".pdf");
+            string output = Path.Combine(data, name);
+            string options = string.Format("translate \"{0}\" --output \"{1}\" --source en --target pl --no-review --no-auto-glossary",
+                source, output);
+            using (Process translation = Start(ApplicationFile(), options, environment))
+            {
+                if (!translation.WaitForExit(480000))
+                {
+                    translation.Kill();
+                    failures.Add(name + ": timeout");
+                }
+                else if (translation.ExitCode != 0)
+                {
+                    failures.Add(name + ": exit code " + translation.ExitCode);
+                }
+            }
+        }
+        if (failures.Count != 0)
+            throw new InvalidOperationException("Testy dokumentów: " + string.Join(", ", failures));
     }
 
     private static string Request(string url, string json, int timeout)
