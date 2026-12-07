@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using System.Web.Script.Serialization;
 
 internal static class Launcher
 {
@@ -82,6 +83,7 @@ internal static class Launcher
                 {"FORMA_PARALLEL_DOCUMENTS", "1"},
                 {"NO_PROXY", "localhost,127.0.0.1"}
             };
+            ConfigurePreferences(data, url);
             using (var status = new Form { Text = "FormaTranslate", Width = 440, Height = 115,
                        StartPosition = FormStartPosition.CenterScreen, ControlBox = false })
             {
@@ -110,13 +112,12 @@ internal static class Launcher
                     if (test)
                     {
                         File.WriteAllText(Path.Combine(data, "smoke-test.json"), Request(url + "/api/ps", null, 1000));
+                        TestTranslations(data, environment);
                         return;
                     }
                     label.Text = "TranslateGemma 4B jest gotowa do tłumaczenia.";
                     Application.DoEvents();
-                    string[] applications = Directory.GetFiles(Root, "Forma-windows-x86_64*.exe");
-                    if (applications.Length != 1) throw new InvalidOperationException("Brak jednoznacznego pliku FormaTranslate.");
-                    using (Process app = Start(Path.GetFileName(applications[0]), "", environment))
+                    using (Process app = Start(ApplicationFile(), "", environment))
                     {
                         Thread.Sleep(1000);
                         status.Hide();
@@ -124,6 +125,64 @@ internal static class Launcher
                     }
                 }
             }
+        }
+    }
+
+    private static string ApplicationFile()
+    {
+        string[] applications = Directory.GetFiles(Root, "Forma-windows-x86_64*.exe");
+        if (applications.Length != 1) throw new InvalidOperationException("Brak jednoznacznego pliku FormaTranslate.");
+        return Path.GetFileName(applications[0]);
+    }
+
+    private static void ConfigurePreferences(string data, string url)
+    {
+        var serializer = new JavaScriptSerializer();
+        string path = Path.Combine(data, "preferences.json");
+        var preferences = File.Exists(path)
+            ? serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(path))
+            : new Dictionary<string, object>();
+        preferences["base_url"] = url + "/v1";
+        preferences["api_mode"] = "chat";
+        preferences["model"] = Model;
+        preferences["review_model"] = "";
+        preferences["credential_mode"] = "none";
+        string pending = path + ".tmp";
+        File.WriteAllText(pending, serializer.Serialize(preferences), new UTF8Encoding(false));
+        if (File.Exists(path)) File.Replace(pending, path, null);
+        else File.Move(pending, path);
+    }
+
+    private static void TestTranslations(string data, Dictionary<string, string> environment)
+    {
+        string[,] cases =
+        {
+            {"en", "pl", "Replace the damaged pump. Dimension: 12.5 mm ±0.1 mm. ISO 2768."},
+            {"de", "pl", "Ersetzen Sie die beschädigte Pumpe. Maß: 12.5 mm ±0.1 mm. ISO 2768."},
+            {"pl", "en", "Wymień uszkodzoną pompę. Wymiar: 12.5 mm ±0.1 mm. ISO 2768."},
+            {"pl", "de", "Wymień uszkodzoną pompę. Wymiar: 12.5 mm ±0.1 mm. ISO 2768."}
+        };
+        for (int index = 0; index < cases.GetLength(0); index++)
+        {
+            string pair = cases[index, 0] + "-" + cases[index, 1];
+            string test = Directory.CreateDirectory(Path.Combine(data, pair)).FullName;
+            string source = Path.Combine(test, "fixture.txt");
+            string output = Path.Combine(test, "results");
+            File.WriteAllText(source, cases[index, 2], new UTF8Encoding(false));
+            string options = string.Format("translate \"{0}\" --output \"{1}\" --source {2} --target {3} --no-review --no-auto-glossary",
+                source, output, cases[index, 0], cases[index, 1]);
+            using (Process translation = Start(ApplicationFile(), options, environment))
+            {
+                if (!translation.WaitForExit(360000) || translation.ExitCode != 0)
+                    throw new InvalidOperationException("Test CLI nie powiódł się: " + pair);
+            }
+            string[] results = Directory.GetFiles(output, "*.txt", SearchOption.AllDirectories);
+            if (results.Length != 1) throw new InvalidOperationException("Brak tłumaczenia: " + pair);
+            string translated = File.ReadAllText(results[0]);
+            if (translated.Trim() == cases[index, 2] || !translated.Contains("12.5 mm") ||
+                !translated.Contains("±0.1 mm") || !translated.Contains("ISO 2768"))
+                throw new InvalidOperationException("Niepoprawny wynik testu: " + pair + Environment.NewLine + translated);
+            File.AppendAllText(Path.Combine(data, "translation-tests.log"), pair + ": " + translated + Environment.NewLine);
         }
     }
 
