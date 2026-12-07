@@ -7,22 +7,98 @@ on:
 permissions:
   contents: read
 jobs:
-  release-inputs:
+  portable:
     runs-on: windows-2022
-    timeout-minutes: 10
+    timeout-minutes: 45
     steps:
-      - name: Inspect upstream Windows release and redistribution assets
+      - uses: actions/checkout@v4
+      - name: Acquire verified upstream application and Ollama archives
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $release = gh api repos/grebocheck/FormaTranslate/releases/tags/v0.17.0 | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the pinned upstream release' }
-          $release.assets | Select-Object name,size,digest,browser_download_url | ConvertTo-Json | Tee-Object -FilePath release-assets.json
-          $windows = @($release.assets | Where-Object { $_.name -match 'windows.*\.zip$' })
-          if (!$windows.Count) { throw 'No Windows ZIP in the pinned release' }
+          function Download($url, $file, $digest) {
+            curl.exe --fail --location --retry 3 --output $file $url
+            if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
+            if ($digest -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash $file -Algorithm SHA256).Hash -ne $digest) {
+              throw "SHA-256 mismatch: $file"
+            }
+          }
+          $forma = 'https://github.com/grebocheck/FormaTranslate/releases/download/v0.17.0'
+          Download "$forma/FormaTranslate-0.17.0-windows-x86_64-candidate.zip" forma.zip '1bd6bee6b39987e4b8c94454f83b572c2c26f8566381ea9ad647328c426c5ec7'
+          $release = gh api repos/ollama/ollama/releases/latest | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve Ollama release' }
+          $engine = $release.assets | Where-Object name -eq 'ollama-windows-amd64.zip'
+          if (!$engine -or !$engine.digest) { throw 'Missing Ollama asset or digest' }
+          Download $engine.browser_download_url ollama.zip ($engine.digest -replace '^sha256:', '')
+          7z x forma.zip -oforma-stage -y
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot extract FormaTranslate' }
+          $exe = @(Get-ChildItem forma-stage -Recurse -Filter 'Forma-windows-x86_64*.exe')
+          if ($exe.Count -ne 1) { throw 'Cannot locate upstream executable' }
+          Move-Item $exe[0].Directory.FullName portable
+          7z x ollama.zip -oportable/engine -y
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot extract Ollama' }
+          if (!(Test-Path portable/engine/ollama.exe)) { throw 'Unexpected Ollama archive structure' }
+          New-Item portable/notices -ItemType Directory -Force | Out-Null
+          $engine | Select-Object name,digest,browser_download_url | ConvertTo-Json | Set-Content portable/notices/ollama-release.json
+          curl.exe --fail --location --retry 3 --output portable/notices/Ollama-LICENSE "https://raw.githubusercontent.com/ollama/ollama/$($release.tag_name)/LICENSE"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot retrieve Ollama license' }
+      - name: Stage TranslateGemma and compile launcher
+        shell: pwsh
+        run: |
+          $env:OLLAMA_HOST = '127.0.0.1:14786'
+          $env:OLLAMA_NO_CLOUD = '1'
+          $env:OLLAMA_MODELS = Join-Path (Resolve-Path portable) models
+          $ollama = (Resolve-Path portable/engine/ollama.exe).Path
+          $server = Start-Process $ollama -ArgumentList serve -PassThru -RedirectStandardError ollama-build.log
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 60; $i++) {
+              try {
+                Invoke-RestMethod "http://$env:OLLAMA_HOST/api/version" -TimeoutSec 2 | Out-Null
+                $ready = $true
+                break
+              } catch { Start-Sleep 1 }
+            }
+            if (!$ready) { throw 'Ollama never became ready' }
+            & $ollama pull translategemma:4b
+            if ($LASTEXITCODE -ne 0) { throw 'Model download failed' }
+            & $ollama show translategemma:4b --license | Set-Content portable/notices/TranslateGemma-LICENSE
+            if ($LASTEXITCODE -ne 0 -or !(Get-Item portable/notices/TranslateGemma-LICENSE).Length) { throw 'Missing model license' }
+            & $ollama show translategemma:4b --template | Tee-Object model-template.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect model template' }
+            $model = Invoke-RestMethod "http://$env:OLLAMA_HOST/api/show" -Method Post -ContentType application/json -Body '{"model":"translategemma:4b"}'
+            if ($model.details.quantization_level -notmatch '^Q4') { throw 'Expected a Q4 model' }
+            $model.details | ConvertTo-Json | Set-Content portable/notices/model-details.json
+          } finally {
+            if (!$server.HasExited) { taskkill.exe /PID $server.Id /T /F }
+          }
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:winexe /platform:x64 /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:portable/FormaTranslate.exe formatranslate-portable/Launcher.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
+      - name: Load bundled model from relocated folder
+        shell: pwsh
+        run: |
+          Move-Item portable 'Forma test przeniesiony'
+          $process = Start-Process '.\Forma test przeniesiony\FormaTranslate.exe' -ArgumentList '--smoke-test' -PassThru
+          if (!$process.WaitForExit(360000)) {
+            Stop-Process -Id $process.Id -Force
+            throw 'Launcher timed out'
+          }
+          if ($process.ExitCode -ne 0) {
+            Get-Content '.\Forma test przeniesiony\FormaTranslate-error.log'
+            throw 'Launcher smoke test failed'
+          }
+          $loaded = Get-Content '.\Forma test przeniesiony\data\smoke-test.json' -Raw | ConvertFrom-Json
+          $loaded | ConvertTo-Json -Depth 10
+          if (@($loaded.models | Where-Object name -eq 'translategemma:4b').Count -ne 1) { throw 'Model is not loaded' }
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: FormaTranslate-upstream-inputs
-          path: release-assets.json
-          if-no-files-found: error
+          name: FormaTranslate-build-diagnostics
+          path: |
+            ollama-build.log
+            model-template.txt
+            **/FormaTranslate-error.log
+            **/smoke-test.json
+          if-no-files-found: warn
