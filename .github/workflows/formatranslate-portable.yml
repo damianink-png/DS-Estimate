@@ -1,0 +1,28 @@
+name: FormaTranslate Portable
+on:
+  push:
+    branches: [formatranslate-portable]
+    paths: ['.github/workflows/formatranslate-portable.yml', 'formatranslate-portable/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release-inputs:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Inspect upstream Windows release and redistribution assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $release = gh api repos/grebocheck/FormaTranslate/releases/tags/v0.17.0 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the pinned upstream release' }
+          $release.assets | Select-Object name,size,digest,browser_download_url | ConvertTo-Json | Tee-Object -FilePath release-assets.json
+          $windows = @($release.assets | Where-Object { $_.name -match 'windows.*\.zip$' })
+          if (!$windows.Count) { throw 'No Windows ZIP in the pinned release' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FormaTranslate-upstream-inputs
+          path: release-assets.json
+          if-no-files-found: error
