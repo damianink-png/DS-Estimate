@@ -6,7 +6,7 @@ from importlib.metadata import distribution
 from pathlib import Path
 
 root = Path(sys.argv[1]) / "python-notices"
-for name in ("pypdf", "pypdfium2", "Pillow", "reportlab", "lxml", "PyInstaller"):
+for name in ("pypdf", "pypdfium2", "Pillow", "reportlab", "lxml", "tkinterdnd2", "PyInstaller"):
     package = distribution(name)
     destination = root / name
     destination.mkdir(parents=True, exist_ok=True)

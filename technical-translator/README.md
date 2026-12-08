@@ -6,7 +6,11 @@ TranslateGemma 4B Q4_K_M. Wersja z kodu może korzystać z lokalnej Ollamy na po
 
 ## Tłumaczenie i kontrola
 
-- Dodaj PDF, TXT, DOCX lub XLSX, wybierz języki i kliknij **Tłumacz**. Paczka zawiera dane
+- Przeciągnij PDF, TXT, DOCX lub XLSX z Eksploratora do okna albo użyj **Dodaj pliki…**.
+  Wybierz dokument, ustaw języki i kliknij **Tłumacz**. Pasek pokazuje postęp
+  bieżącego etapu, a kolejne fragmenty przekładu pojawiają się w trakcie pracy.
+  Status końcowy podaje liczbę fragmentów z tłumaczeniem i sygnalizuje braki.
+  Paczka zawiera dane
   OCR dla polskiego, angielskiego i niemieckiego. OCR obejmuje strony bez
   warstwy tekstowej. Tekst z OCR jest oznaczony do sprawdzenia z obrazem.
   Włącz **Rysunek techniczny** dla arkuszy z rozproszonymi opisami. Tryb

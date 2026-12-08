@@ -30,7 +30,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Dependency installation failed' }
           python -m unittest discover -s technical-translator -p 'test_*.py'
           if ($LASTEXITCODE) { throw 'Quality regression tests failed' }
-          python -m PyInstaller --noconfirm --onedir --windowed --name 'DS-Lingua' --collect-all pypdfium2_raw technical-translator/app.py
+          python -m PyInstaller --noconfirm --onedir --windowed --name 'DS-Lingua' --collect-all pypdfium2_raw --collect-all tkinterdnd2 technical-translator/app.py
           if ($LASTEXITCODE) { throw 'Desktop build failed' }
           python technical-translator/collect_notices.py dist/DS-Lingua
           if ($LASTEXITCODE) { throw 'License inventory failed' }
@@ -105,7 +105,7 @@ jobs:
           if ($LASTEXITCODE -or 'eng' -notin $languages -or 'deu' -notin $languages -or 'pol' -notin $languages) {
             throw 'OCR language data is missing'
           }
-      - name: Test relocated PDF, OCR and Office translation with blocked external networking
+      - name: Test file drop, PDF progress, OCR and Office with blocked external networking
         shell: pwsh
         run: |
           Move-Item dist/DS-Lingua 'dist/DS Lingua test'

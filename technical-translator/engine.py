@@ -51,6 +51,15 @@ class TranslationResult:
     office_digest: str | None = None
 
 
+@dataclass(frozen=True)
+class DocumentProgress:
+    stage: str
+    completed: int = 0
+    total: int = 0
+    position: int = 0
+    preview: str = ""
+
+
 def request(route, payload=None):
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     request = Request(LOCAL + route, data, {"Content-Type": "application/json"})
@@ -65,17 +74,28 @@ def read_pdf_page(page, drawing):
     return "\n\n".join(part.strip() for part in (horizontal, rotated) if part and part.strip())
 
 
-def read_document(path, drawing=False):
+def read_document(path, drawing=False, *, on_page=None, cancelled=None):
     if path.suffix.lower() == ".txt":
         return [path.read_text(encoding="utf-8-sig")]
     if path.suffix.lower() in TYPES:
         return read_office(path)
     if path.suffix.lower() == ".pdf":
-        return [read_pdf_page(page, drawing) for page in PdfReader(path).pages]
+        document = PdfReader(path).pages
+        total = len(document)
+        pages = []
+        if on_page:
+            on_page(0, total)
+        for page in document:
+            if cancelled and cancelled():
+                break
+            pages.append(read_pdf_page(page, drawing))
+            if on_page:
+                on_page(len(pages), total)
+        return pages
     raise ValueError("Obsługiwane formaty to PDF, TXT, DOCX i XLSX.")
 
 
-def read_scan_pages(path, pages, source, progress, cancelled, source_notes=None):
+def read_scan_pages(path, pages, source, progress, cancelled, source_notes=None, *, on_progress=None):
     root = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
     bundled = root / "tesseract" / "tesseract.exe"
     executable = str(bundled) if bundled.is_file() else shutil.which("tesseract")
@@ -87,12 +107,13 @@ def read_scan_pages(path, pages, source, progress, cancelled, source_notes=None)
     language = {"en": "eng", "pl": "pol", "de": "deu"}[source]
     with pypdfium2.PdfDocument(path) as document, tempfile.TemporaryDirectory() as folder:
         image = Path(folder) / "page.png"
-        for index, text in enumerate(pages):
+        scans = [index for index, text in enumerate(pages) if not text.strip()]
+        for completed, index in enumerate(scans):
             if cancelled():
                 break
-            if text.strip():
-                continue
             progress(f"OCR · strona {index + 1}")
+            if on_progress:
+                on_progress(DocumentProgress("ocr", completed, len(scans), index + 1))
             page = document[index]
             try:
                 bitmap = page.render(scale=3)
@@ -109,13 +130,15 @@ def read_scan_pages(path, pages, source, progress, cancelled, source_notes=None)
             )
             if result.returncode:
                 progress(f"OCR · strona {index + 1} · błąd rozpoznawania")
-                continue
-            pages[index] = result.stdout
-            if source_notes is not None and result.stdout.strip():
-                notes = [OCR_REVIEW]
-                if OCR_SYMBOLS.search(result.stdout):
-                    notes.append("OCR wykrył podejrzany symbol obok wymiaru lub stopnia przygotowania.")
-                source_notes[index + 1] = tuple(notes)
+            else:
+                pages[index] = result.stdout
+                if source_notes is not None and result.stdout.strip():
+                    notes = [OCR_REVIEW]
+                    if OCR_SYMBOLS.search(result.stdout):
+                        notes.append("OCR wykrył podejrzany symbol obok wymiaru lub stopnia przygotowania.")
+                    source_notes[index + 1] = tuple(notes)
+            if on_progress:
+                on_progress(DocumentProgress("ocr", completed + 1, len(scans), index + 1))
     return pages
 
 
@@ -269,22 +292,31 @@ def approve(database, source, target, original, translation):
 
 
 def translate_file(path, source, target, model, database, progress, cancelled,
-                   model_digest=None, ocr=False, glossary=(), retry=True, drawing=False):
+                   model_digest=None, ocr=False, glossary=(), retry=True, drawing=False, *,
+                   on_progress=None, on_segment=None):
     if source == target or source not in LANGUAGES or target not in LANGUAGES:
         raise ValueError("Wybierz dwa różne języki.")
     if model.endswith(":cloud"):
         raise ValueError("Wybierz model z wagami zapisanymi lokalnie.")
     started = time.monotonic()
     progress("Odczyt dokumentu")
+
+    def report_page(completed, total):
+        if on_progress:
+            on_progress(DocumentProgress("read", completed, total))
+
+    report_page(0, 0)
     office_digest = fingerprint(path) if path.suffix.lower() in TYPES else None
-    pages = read_document(path, drawing=drawing)
+    pages = read_document(path, drawing=drawing, on_page=report_page, cancelled=cancelled)
+    if cancelled():
+        return None
     if office_digest and fingerprint(path) != office_digest:
         raise ValueError("Dokument zmienił się podczas odczytu.")
     read_time = time.monotonic() - started
     started = time.monotonic()
     source_notes = {}
     if ocr and path.suffix.lower() == ".pdf" and any(not page.strip() for page in pages):
-        pages = read_scan_pages(path, pages, source, progress, cancelled, source_notes)
+        pages = read_scan_pages(path, pages, source, progress, cancelled, source_notes, on_progress=on_progress)
     ocr_time = time.monotonic() - started
     if cancelled():
         return None
@@ -292,7 +324,11 @@ def translate_file(path, source, target, model, database, progress, cancelled,
     if len(missing) == len(pages):
         if path.suffix.lower() in TYPES:
             raise ValueError("Plik Office nie zawiera prostych akapitów ani tekstowych komórek do tłumaczenia.")
-        raise ValueError("Dokument nie ma warstwy tekstowej. Skan wymaga OCR.")
+        if path.suffix.lower() == ".pdf":
+            if ocr:
+                raise ValueError("Nie udało się odczytać tekstu z PDF. Sprawdź jakość skanu i język dokumentu.")
+            raise ValueError("Dokument nie ma warstwy tekstowej. Włącz OCR skanów i ponów tłumaczenie.")
+        raise ValueError("Dokument nie zawiera tekstu do tłumaczenia.")
     if model_digest is None:
         models = request("/api/tags").get("models", [])
         model_digest = next((item.get("digest") for item in models if item["name"] == model and not item.get("remote_host")), None)
@@ -300,6 +336,8 @@ def translate_file(path, source, target, model, database, progress, cancelled,
     chunks = [(page, text) for page, content in enumerate(pages, 1)
               for text in segments(content, limit=850 if drawing else 1600)
               if clean_model_input(text)]
+    if not chunks:
+        raise ValueError("Nie znaleziono tekstu do tłumaczenia.")
     result = TranslationResult([], missing, read_time, ocr_time, 0, 0, source, target, glossary, office_digest)
     started = time.monotonic()
     with closing(memory_connection(database)) as cache, cache:
@@ -308,6 +346,8 @@ def translate_file(path, source, target, model, database, progress, cancelled,
                 return None
             location = "strona" if path.suffix.lower() == ".pdf" else "pozycja"
             progress(f"Tłumaczenie {index}/{len(chunks)} · {location} {page}")
+            if on_progress:
+                on_progress(DocumentProgress("translate", index - 1, len(chunks), page, text if index == 1 else ""))
             terms = relevant_terms(text, glossary)
             approval = cache.execute(
                 "SELECT translation FROM approved WHERE source_language = ? AND target_language = ? AND original = ?",
@@ -328,7 +368,12 @@ def translate_file(path, source, target, model, database, progress, cancelled,
                     cache.execute("INSERT OR REPLACE INTO translations VALUES (?, ?)", (key, translated))
                     cache.commit()
             warnings = source_notes.get(page, ())
-            result.segments.append(Segment(page, text, translated, warnings + notes, bool(approval), failed, warnings))
+            item = Segment(page, text, translated, warnings + notes, bool(approval), failed, warnings)
+            result.segments.append(item)
+            if on_segment:
+                on_segment(item)
+            if on_progress:
+                on_progress(DocumentProgress("translate", index, len(chunks), page))
     if cancelled():
         return None
     result.translation_seconds = time.monotonic() - started
