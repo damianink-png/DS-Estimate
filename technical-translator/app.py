@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import traceback
 from pathlib import Path
 from tkinter import filedialog, font, messagebox, ttk
 from zipfile import BadZipFile
@@ -634,17 +635,20 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--gui-smoke-test":
         from desktop_smoke import drop_pdf
 
-        app = Application()
         try:
-            app.geometry("910x610")
-            app.update()
-            drop_pdf(app, ROOT / "fixture.pdf")
-            assert all(widget.winfo_ismapped() for widget in (
-                app.start_button, app.stop_button, app.progress, app.export_button,
-                app.listbox, app.original, app.translation,
-            ))
-        finally:
-            app.destroy()
+            app = Application()
+            try:
+                app.geometry("910x610")
+                app.update()
+                drop_pdf(app, ROOT / "fixture.pdf")
+                for name in ("start_button", "stop_button", "progress", "export_button",
+                             "listbox", "original", "translation"):
+                    assert getattr(app, name).winfo_ismapped(), f"Control not visible at minimum size: {name}"
+            finally:
+                app.destroy()
+        except Exception:
+            (ROOT / "gui-smoke-error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+            raise SystemExit(1)
         return
     with local_runtime(ROOT):
         if len(sys.argv) > 1 and sys.argv[1] == "--translate-smoke-test":

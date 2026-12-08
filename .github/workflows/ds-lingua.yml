@@ -37,7 +37,14 @@ jobs:
           python technical-translator/make_smoke_pdf.py dist/DS-Lingua/fixture.pdf
           if ($LASTEXITCODE) { throw 'Fixture creation failed' }
           $process = Start-Process dist/DS-Lingua/DS-Lingua.exe -PassThru -ArgumentList --gui-smoke-test
-          if (!$process.WaitForExit(30000) -or $process.ExitCode) { throw 'GUI smoke test failed' }
+          if (!$process.WaitForExit(30000)) {
+            taskkill.exe /PID $process.Id /T /F
+            throw 'GUI smoke test timed out'
+          }
+          if ($process.ExitCode) {
+            if (Test-Path dist/DS-Lingua/gui-smoke-error.txt) { Get-Content dist/DS-Lingua/gui-smoke-error.txt }
+            throw 'GUI smoke test failed'
+          }
       - name: Stage standalone Ollama and TranslateGemma weights
         shell: pwsh
         run: |
