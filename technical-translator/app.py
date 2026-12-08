@@ -98,7 +98,7 @@ class Application(TkinterDnD.Tk):
     def build(self):
         self.style_widgets()
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(3, weight=1)
+        self.rowconfigure(3, weight=1, minsize=305)
 
         header = tk.Frame(self, bg="#182742", padx=19, pady=10)
         header.grid(row=0, column=0, sticky="ew")
@@ -153,9 +153,9 @@ class Application(TkinterDnD.Tk):
         workspace.columnconfigure(1, weight=1)
         sidebar = self.card(workspace)
         sidebar.grid(row=0, column=0, sticky="ns", padx=(0, 8))
-        sidebar.columnconfigure(0, weight=1)
-        sidebar.rowconfigure(3, weight=1)
-        sidebar.rowconfigure(5, weight=1)
+        sidebar.columnconfigure(0, weight=1, minsize=185)
+        sidebar.rowconfigure(3, weight=1, minsize=47)
+        sidebar.rowconfigure(5, weight=1, minsize=47)
         self.label(sidebar, "Dokumenty", bold=True, size=11).grid(row=0, column=0, sticky="ew", padx=10, pady=(7, 4))
         drop = tk.Frame(sidebar, bg="#edf2ff", highlightbackground="#a6baf1", highlightthickness=1)
         drop.grid(row=1, column=0, sticky="ew", padx=9)
@@ -194,13 +194,15 @@ class Application(TkinterDnD.Tk):
     def sidebar_list(self, sidebar, *, row, height):
         frame = tk.Frame(sidebar, bg=FIELD, highlightbackground=BORDER, highlightthickness=1)
         frame.grid(row=row, column=0, sticky="nsew", padx=9)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
         box = tk.Listbox(frame, bg=FIELD, fg=TEXT, selectbackground="#dbe6ff", selectforeground="#203d85",
                          highlightthickness=0, borderwidth=0, exportselection=False,
                          activestyle="none", height=height, width=24, font=(self.font_family, 9))
         scroll = ttk.Scrollbar(frame, command=box.yview)
         box.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
-        box.pack(fill="both", expand=True, padx=4, pady=2)
+        box.grid(row=0, column=0, sticky="nsew", padx=4, pady=2)
+        scroll.grid(row=0, column=1, sticky="ns")
         return box
 
     def reader(self, workspace, title):
@@ -641,9 +643,14 @@ def main():
                 app.geometry("910x610")
                 app.update()
                 drop_pdf(app, ROOT / "fixture.pdf")
+                app.update_idletasks()
                 for name in ("start_button", "stop_button", "progress", "export_button",
-                             "listbox", "original", "translation"):
-                    assert getattr(app, name).winfo_ismapped(), f"Control not visible at minimum size: {name}"
+                             "listbox", "fragments", "original", "translation"):
+                    widget = getattr(app, name)
+                    assert widget.winfo_ismapped(), (
+                        f"Control not visible at {app.winfo_geometry()}: {name} "
+                        f"[{widget.winfo_geometry()}, container {widget.master.winfo_geometry()}]"
+                    )
             finally:
                 app.destroy()
         except Exception:
