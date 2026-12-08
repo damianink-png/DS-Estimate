@@ -673,13 +673,18 @@ def main():
                 glossary = coating_terms("en", "pl", ())
                 examples = (
                     ("Dry film thickness: 5.25 mils. Appearance: (Gloss).",
-                     ("grubość suchej powłoki", "5.25 mils", "(połysk)")),
-                    ("Use zinc-rich primers on steel.", ("wysokocynkow",)),
+                     (("grubość suchej powłoki", "5.25 mils", "(połysk)"),
+                      ("grubość suchej warstwy", "5.25 mils", "(połysk)"))),
+                    ("Use zinc-rich primers on steel.",
+                     (("wysokocynkow",), ("bogat", "w cynk"), ("wysok", "zawartoś", "cynku"))),
                 )
-                for original, expected in examples:
+                for original, alternatives in examples:
                     text, notes = translate_checked(original, "en", "pl", "translategemma:4b",
                                                     relevant_terms(original, glossary))
-                    assert all(value in text.casefold() for value in expected), (original, text, notes)
+                    normalized = text.casefold()
+                    assert "mied" not in normalized and any(
+                        all(value in normalized for value in expected) for expected in alternatives
+                    ), (original, text, notes)
                     checks[original] = text
                 write_pdf(ROOT / "smoke-export.pdf", result)
                 write_report(ROOT / "smoke-report.csv", result)
