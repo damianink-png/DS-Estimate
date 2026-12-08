@@ -314,7 +314,7 @@ def translate_file(path, source, target, model, database, progress, cancelled,
                 (source, target, text),
             ).fetchone()
             key = hashlib.sha256(json.dumps(
-                [5, model, model_digest, source, target, text, terms, retry], ensure_ascii=False
+                [6, model, model_digest, source, target, text, terms, retry], ensure_ascii=False
             ).encode("utf-8")).hexdigest()
             cached = cache.execute("SELECT text FROM translations WHERE key = ?", (key,)).fetchone() if model_digest else None
             failed = False

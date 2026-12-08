@@ -42,6 +42,7 @@ COATING_TERMS = (
     ("(semigloss)", "(półpołysk)"),
     ("(semi gloss)", "(półpołysk)"),
     ("do not paint the sealing face", "nie malować powierzchni uszczelniającej"),
+    ("do not overtighten", "nie dokręcać nadmiernie"),
 )
 FINISHES = re.compile(
     r"\((?:gloss|flat|semi[ -]?gloss|eggshell|satin|velvet)\)", re.IGNORECASE,
@@ -49,8 +50,15 @@ FINISHES = re.compile(
 POLISH_FINISHES = re.compile(
     r"\((?:połysk|błyszcz\w*|połyskliw\w*|mat\w*|półmat\w*|półpołysk|satyn\w*)\)", re.IGNORECASE,
 )
+MPI_ROW = re.compile(r"\bMPI[ \t]+(?:EXT|REX|INT|RIN)[ \t]+[A-Z0-9.]+-G\d+(?:/\d+)?\b", re.I)
+FINISH_TRANSLATIONS = {
+    "(gloss)": "(połysk)",
+    "(semigloss)": "(półpołysk)",
+    "(semi gloss)": "(półpołysk)",
+    "(semi-gloss)": "(półpołysk)",
+}
 COPPER_PRIMER = re.compile(
-    r"\b(?P<noun>farba|farby|farbę|farbą|farb|grunt|gruntu|gruntów|grunty|podkład|podkładu|podkładów|podkłady)[ \t]+na bazie miedzi\b",
+    r"\b(?P<noun>farba|farby|farbę|farbą|farb|grunt|gruntu|gruntów|grunty|podkład|podkładu|podkładów|podkłady|primer(?:a|y|ów)?)[ \t]+na bazie miedzi\b",
     re.IGNORECASE,
 )
 ZINC_FORMS = {
@@ -61,6 +69,8 @@ ZINC_FORMS = {
     "grunty": "grunty wysokocynkowe", "podkład": "podkład wysokocynkowy",
     "podkładu": "podkładu wysokocynkowego", "podkładów": "podkładów wysokocynkowych",
     "podkłady": "podkłady wysokocynkowe",
+    "primer": "grunt wysokocynkowy", "primera": "gruntu wysokocynkowego",
+    "primery": "grunty wysokocynkowe", "primerów": "gruntów wysokocynkowych",
 }
 OCR_REVIEW = "Tekst z OCR · porównaj wymiary, znaki i oznaczenia z obrazem źródłowym."
 OCR_SYMBOLS = re.compile(r"@(?=\s*\d)|\bSa[ \t]*2[ \t]*%|(?<=\d)[ \t]+\+[ \t]*\d", re.IGNORECASE)
@@ -119,8 +129,12 @@ def load_glossary(path, source, target):
     return tuple(sorted(terms.items()))
 
 
+def phrase_pattern(phrase):
+    return r"\s+".join(re.escape(word) for word in phrase.split())
+
+
 def contains(text, phrase):
-    return bool(re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text, re.IGNORECASE))
+    return bool(re.search(r"(?<!\w)" + phrase_pattern(phrase) + r"(?!\w)", text, re.IGNORECASE))
 
 
 def relevant_terms(text, glossary):
@@ -130,9 +144,9 @@ def relevant_terms(text, glossary):
 def protect_terms(text, terms, measurements=False):
     """Lock glossary phrases and selected technical notation for one inference."""
     replacements = {}
-    preferred = dict(terms)
+    preferred = {" ".join(term.casefold().split()): target for term, target in terms}
     phrases = sorted(preferred, key=len, reverse=True)
-    expressions = [r"(?<!\w)(?:" + "|".join(re.escape(term) for term in phrases) + r")(?!\w)"] if phrases else []
+    expressions = [r"(?<!\w)(?:" + "|".join(phrase_pattern(term) for term in phrases) + r")(?!\w)"] if phrases else []
     if measurements:
         expressions.extend([CODE.pattern, MEASURE.pattern])
     if not expressions:
@@ -145,7 +159,7 @@ def protect_terms(text, terms, measurements=False):
             index += 1
             marker = f"⟦LINGUA{index:03d}⟧"
         notation = match[0].strip()
-        replacements[marker] = preferred.get(notation.casefold(), notation)
+        replacements[marker] = preferred.get(" ".join(notation.casefold().split()), notation)
         leading = len(match[0]) - len(match[0].lstrip())
         return match[0][:leading] + marker
 
@@ -196,6 +210,40 @@ def repair_mils(source, translated):
     return MEASURE.sub(preserve, translated)
 
 
+def mpi_finish_rows(text, labels):
+    """Match finish labels only in the same or immediately following MPI row line."""
+    groups = {}
+    anchor, anchor_line = None, -2
+    offset = 0
+    for line_number, line in enumerate(text.splitlines(keepends=True)):
+        codes = sorted(set(" ".join(m[0].upper().split()) for m in MPI_ROW.finditer(line)))
+        if codes:
+            anchor, anchor_line = tuple(codes), line_number
+        elif not labels.search(line):
+            anchor = None
+        if anchor and line_number <= anchor_line + 1:
+            for label in labels.finditer(line):
+                groups.setdefault(anchor, []).append((offset + label.start(), offset + label.end(), label[0]))
+        offset += len(line)
+    return groups
+
+
+def repair_mpi_finishes(source, translated):
+    source_rows = mpi_finish_rows(source, FINISHES)
+    target_rows = mpi_finish_rows(translated, POLISH_FINISHES)
+    substitutions = []
+    for key, candidate in target_rows.items():
+        row = source_rows.get(key, [])
+        expected = {value.casefold() for _, _, value in row}
+        if len(row) == len(candidate) and len(expected) == 1:
+            replacement = FINISH_TRANSLATIONS.get(next(iter(expected)))
+            if replacement:
+                substitutions.extend((start, end, replacement) for start, end, _ in candidate)
+    for start, end, replacement in sorted(substitutions, reverse=True):
+        translated = translated[:start] + replacement + translated[end:]
+    return translated
+
+
 def repair_coating_terms(source, translated, src, dst):
     """Repair known false friends only when the source has an unambiguous counterpart."""
     if (src, dst) != ("en", "pl"):
@@ -204,6 +252,8 @@ def repair_coating_terms(source, translated, src, dst):
     candidates = POLISH_FINISHES.findall(translated)
     if gloss and set(gloss) == {"(gloss)"} and len(gloss) == len(candidates):
         translated = POLISH_FINISHES.sub("(połysk)", translated)
+    elif gloss:
+        translated = repair_mpi_finishes(source, translated)
 
     film_terms = list(re.finditer(r"\b(?:dry[ \t]+|wet[ \t]+)?film[ \t]+thickness\b", source, re.I))
     wrong_film = re.compile(r"\bgrubość filmu\b", re.I)
@@ -211,9 +261,14 @@ def repair_coating_terms(source, translated, src, dst):
             and len(wrong_film.findall(translated)) == len(film_terms)):
         translated = wrong_film.sub("grubość suchej powłoki", translated)
 
-    zinc = re.findall(r"\bzinc-rich[ \t]+primers?\b", source, re.I)
+    zinc = re.findall(r"\bzinc-rich\s+primers?\b", source, re.I)
     if zinc and not re.search(r"\bcopper\b", source, re.I) and len(COPPER_PRIMER.findall(translated)) == len(zinc):
         translated = COPPER_PRIMER.sub(lambda term: ZINC_FORMS[term["noun"].casefold()], translated)
+
+    torque = re.findall(r"\bdo not overtighten\b", source, re.I)
+    wrong_torque = re.compile(r"\bnie przekręcaj\b", re.I)
+    if torque and not re.search(r"\b(?:turn|twist|rotate)\b", source, re.I) and len(wrong_torque.findall(translated)) == len(torque):
+        translated = wrong_torque.sub("nie dokręcać nadmiernie", translated)
     return translated
 
 

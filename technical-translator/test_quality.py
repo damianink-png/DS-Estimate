@@ -82,6 +82,33 @@ class QualityTest(unittest.TestCase):
         ), "(Mat) i (Mat)")
         self.assertTrue(findings('1 1/4" clamping bolts', '11/4" śruby mocujące', "en", "pl"))
 
+    def test_wrapped_terms_and_mpi_table_labels(self):
+        source = "For zinc-rich\nprimers on steel, check the specification."
+        glossary = engine.coating_terms("en", "pl", ())
+        self.assertIn(("zinc-rich primers", "grunty wysokocynkowe"), engine.relevant_terms(source, glossary))
+        self.assertEqual(engine.repair_coating_terms(
+            source, "W przypadku primerów na bazie miedzi na stali sprawdź specyfikację.", "en", "pl"
+        ), "W przypadku gruntów wysokocynkowych na stali sprawdź specyfikację.")
+
+        source = (
+            "MPI EXT 5.1R-G5 MPI REX 5.1R-G5    212 microns\n"
+            "(Semigloss)          (Semigloss)\n"
+            "MPI EXT 5.1R-G6 MPI REX 5.1R-G6    212 microns\n"
+            "(Gloss)              (Gloss)"
+        )
+        candidate = (
+            "MPI EXT 5.1R-G5 MPI REX 5.1R-G5    212 mikronów\n"
+            "(Matowy)          (Matowy)\n"
+            "MPI EXT 5.1R-G6 MPI REX 5.1R-G6    212 mikronów\n"
+            "(Matowy)          (Matowy)"
+        )
+        reviewed = engine.repair_coating_terms(source, candidate, "en", "pl")
+        self.assertIn("(półpołysk)          (półpołysk)", reviewed)
+        self.assertIn("(połysk)          (połysk)", reviewed)
+        self.assertEqual(engine.repair_coating_terms(
+            "Do not overtighten.", "NIE PRZEKRĘCAJ.", "en", "pl"
+        ), "nie dokręcać nadmiernie.")
+
     def test_rotated_pdf_text_and_drawing_annotation_order(self):
         from reportlab.pdfgen.canvas import Canvas
 
