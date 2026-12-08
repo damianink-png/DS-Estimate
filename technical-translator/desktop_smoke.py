@@ -1,5 +1,7 @@
 """Exercise the Tk file-drop binding and complete a portable PDF job through the UI."""
 
+import sys
+
 
 def drop_pdf(app, path):
     widget = str(app.listbox)
@@ -64,6 +66,14 @@ def translate_pdf(app, path):
         assert app.percent.get() == "100%" and app.activity.get().startswith("Tłumaczenie gotowe")
         assert app.export_button.instate(["!disabled"])
         assert "pomp" in app.translation.get("1.0", "end-1c").casefold()
+        if sys.platform == "win32":
+            from PIL import ImageGrab
+
+            app.update_idletasks()
+            try:
+                ImageGrab.grab(window=int(app.wm_frame(), 0)).save(path.with_name("ui-preview.png"))
+            except OSError:
+                pass  # The runner may expose a window without a capturable desktop.
         return result, {"file_drop": True, "states": updates, "completion": app.activity.get()}
     finally:
         app.destroy()

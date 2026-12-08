@@ -140,21 +140,30 @@ jobs:
             $remaining = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) })
             if ($remaining.Count) { throw "Processes left after exit: $($remaining.Name)" }
             Copy-Item "$root/smoke.json","$root/smoke-export.*","$root/smoke-report.csv" .
+            if (Test-Path "$root/ui-preview.png") { Move-Item "$root/ui-preview.png" . }
             Remove-Item "$root/fixture.*","$root/smoke.json","$root/smoke-export.*","$root/smoke-report.csv","$root/data" -Recurse -Force
           } finally {
             Remove-NetFirewallRule -Group $group -ErrorAction SilentlyContinue
             Move-Item $root dist/DS-Lingua
           }
       - name: Create the portable archive
+        id: package
         shell: pwsh
         run: |
-          7z a -tzip -mx=1 DS-Lingua-Windows-x64.zip ./dist/DS-Lingua
+          $env:PYTHONPATH = Join-Path $PWD 'technical-translator'
+          $version = python -c "from app import VERSION; print(VERSION)"
+          if ($LASTEXITCODE -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Application version is missing' }
+          $name = "DS-Lingua-$version-Windows-x64"
+          $archive = "$name.zip"
+          7z a -tzip -mx=1 $archive ./dist/DS-Lingua
           if ($LASTEXITCODE) { throw 'ZIP build failed' }
-          Write-Host "ZIP bytes: $((Get-Item DS-Lingua-Windows-x64.zip).Length)"
+          Write-Host "ZIP bytes: $((Get-Item $archive).Length)"
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "archive=$archive" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
-          name: DS-Lingua-Windows-x64
-          path: DS-Lingua-Windows-x64.zip
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ steps.package.outputs.archive }}
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: always()
@@ -165,6 +174,7 @@ jobs:
             benchmark.json
             smoke-export.pdf
             smoke-report.csv
+            ui-preview.png
             smoke-export.docx
             smoke-export.xlsx
             dist/DS-Lingua/smoke.json

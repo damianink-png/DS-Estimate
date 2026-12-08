@@ -1,7 +1,7 @@
 # DS Lingua
 
 Lokalny tłumacz dokumentacji technicznej dla Windows x64. Rozpakuj cały folder
-i uruchom DS-Lingua.exe. Kompletna paczka uruchamia własną Ollamę i dołączony
+i uruchom DS-Lingua.exe. Numer wersji jest widoczny w tytule okna. Kompletna paczka uruchamia własną Ollamę i dołączony
 TranslateGemma 4B Q4_K_M. Wersja z kodu może korzystać z lokalnej Ollamy na porcie 11434.
 
 ## Tłumaczenie i kontrola
@@ -10,6 +10,11 @@ TranslateGemma 4B Q4_K_M. Wersja z kodu może korzystać z lokalnej Ollamy na po
   Wybierz dokument, ustaw języki i kliknij **Tłumacz**. Pasek pokazuje postęp
   bieżącego etapu, a kolejne fragmenty przekładu pojawiają się w trakcie pracy.
   Status końcowy podaje liczbę fragmentów z tłumaczeniem i sygnalizuje braki.
+  Tryb **Dokładny** może ponowić podejrzany fragment. Tryb **Szybki** wykonuje
+  kontrolę liczb i terminów oraz pomija te ponowienia. Obydwa odzyskują
+  fragmenty po błędach silnika. Paczka przetwarza dwa fragmenty równolegle,
+  jeśli przed uruchomieniem silnika ma co najmniej 6 GiB wolnej pamięci RAM
+  i co najmniej dwa logiczne procesory.
   Paczka zawiera dane
   OCR dla polskiego, angielskiego i niemieckiego. OCR obejmuje strony bez
   warstwy tekstowej. Tekst z OCR jest oznaczony do sprawdzenia z obrazem.
@@ -25,6 +30,9 @@ TranslateGemma 4B Q4_K_M. Wersja z kodu może korzystać z lokalnej Ollamy na po
 - Wybierz **Popraw fragment**, by zapisać poprawkę. **Zatwierdź i zapamiętaj**
   zapisuje tłumaczenie dla identycznego fragmentu i tej samej pary językowej.
   Zatwierdzone pozycje i pamięć automatyczna są zapisane lokalnie w data.
+  Pamięć automatyczna zachowuje wynik wraz z uwagami i używa go ponownie
+  dla tego samego tekstu, modelu, języków, słownika i trybu. Wyłącz
+  **Korzystaj z pamięci** w **Opcjach**, aby przeliczyć wyniki automatyczne.
 - **Importuj słownik CSV** wczytuje plik UTF-8 z kolumnami
   source_language,target_language,source,target. Przykład jest w
   glossary-example.csv. Wpis obejmujący cały fragment ma pierwszeństwo

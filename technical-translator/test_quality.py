@@ -1,6 +1,7 @@
 """Regression cases for technical terminology, review and portable exports."""
 
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -177,6 +178,45 @@ class QualityTest(unittest.TestCase):
                 self.assertTrue(repeated.segments[0].approved)
                 self.assertEqual(repeated.segments[0].translation, "circulating pump")
                 model.assert_not_called()
+
+    def test_parallel_translation_preserves_order_and_reuses_flagged_results(self):
+        first = "The nominal width is 12.5 mm."
+        second = "Install the pump before inspection."
+        originals = [first, second, first]
+        replies = {first: "Szerokość nominalna wynosi 12.0 mm.", second: "Zamontuj pompę przed kontrolą."}
+        both_started = threading.Barrier(2)
+        second_finished = threading.Event()
+        completion_order = []
+
+        def inference(text, *_):
+            both_started.wait(timeout=5)
+            if text == first:
+                self.assertTrue(second_finished.wait(timeout=5))
+            completion_order.append(text)
+            if text == second:
+                second_finished.set()
+            return replies[text]
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(engine, "read_document", return_value=originals):
+            root = Path(folder)
+            args = (root / "spec.txt", "en", "pl", "translategemma:4b", root / "memory.sqlite",
+                    lambda _: None, lambda: False)
+            with patch.object(engine, "translate_segment", side_effect=inference) as model:
+                result = engine.translate_file(*args, model_digest="weights", retry=False, parallelism=2)
+                self.assertEqual(model.call_count, 2)
+            self.assertEqual(completion_order, [second, first])
+            self.assertEqual([item.original for item in result.segments], originals)
+            self.assertTrue(result.segments[0].notes)
+            self.assertEqual(result.segments[0].notes, result.segments[2].notes)
+            with patch.object(engine, "translate_segment") as model:
+                repeated = engine.translate_file(*args, model_digest="weights", retry=False, parallelism=2)
+                model.assert_not_called()
+            self.assertEqual(repeated.hits, 3)
+            self.assertEqual(repeated.segments, result.segments)
+            self.assertFalse(any(item.approved for item in repeated.segments))
+            with patch.object(engine, "translate_segment", side_effect=lambda text, *_: replies[text]) as model:
+                engine.translate_file(*args, model_digest="weights", retry=False, parallelism=2, use_memory=False)
+                self.assertEqual(model.call_count, 2)
 
     def test_exports(self):
         with tempfile.TemporaryDirectory() as folder:

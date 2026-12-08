@@ -21,19 +21,22 @@ from quality import coating_terms, findings, load_glossary, relevant_terms
 from runtime import local_runtime, models
 
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
-BG, PANEL, TEXT, MUTED = "#eef2f8", "#ffffff", "#18243a", "#53647b"
-BORDER, FIELD, ACCENT = "#d8e1ee", "#f6f8fc", "#3055c5"
+VERSION = "1.1.0"
+BG, PANEL, TEXT, MUTED = "#edf1f7", "#ffffff", "#19273a", "#52637a"
+BORDER, ACCENT = "#d6dfec", "#2159c8"
+NAV, NAV_FIELD, NAV_MUTED = "#14243a", "#20354e", "#b0c1d5"
 GOOD, WARN, BAD = "#176445", "#8a520a", "#a5283e"
 LANGUAGE_NAMES = {"Angielski": "en", "Polski": "pl", "Niemiecki": "de"}
 DOCUMENT_TYPES = {".pdf", ".txt", *TYPES}
 
 
 class Application(TkinterDnD.Tk):
-    def __init__(self):
+    def __init__(self, parallelism=1):
         super().__init__()
-        self.title("DS Lingua")
-        self.geometry("1180x760")
-        self.minsize(910, 610)
+        self.title(f"DS Lingua {VERSION}")
+        self.geometry("1220x780")
+        self.minsize(950, 640)
+        self.parallelism = parallelism
         self.configure(background=BG)
         families = {name.casefold() for name in font.families(self)}
         self.font_family = "Segoe UI" if "segoe ui" in families else "DejaVu Sans"
@@ -50,8 +53,10 @@ class Application(TkinterDnD.Tk):
         self.model = tk.StringVar()
         self.ocr = tk.BooleanVar(value=True)
         self.drawing = tk.BooleanVar(value=False)
-        self.retry = tk.BooleanVar(value=True)
+        self.use_memory = tk.BooleanVar(value=True)
+        self.profile = tk.StringVar(value="Dokładny")
         self.notice = tk.StringVar(value="PDF, DOCX, XLSX, TXT")
+        self.document_title = tk.StringVar()
         self.engine_status = tk.StringVar(value="Łączenie z silnikiem lokalnym…")
         self.activity = tk.StringVar(value="Gotowe do dodania dokumentu")
         self.detail = tk.StringVar(value="Wybierz plik oraz język tłumaczenia.")
@@ -67,16 +72,21 @@ class Application(TkinterDnD.Tk):
         style.configure("TButton", font=(self.font_family, 10), padding=(10, 6),
                         background=PANEL, foreground=TEXT, bordercolor=BORDER,
                         lightcolor=PANEL, darkcolor=PANEL, relief="flat")
-        style.map("TButton", background=[("disabled", FIELD), ("active", "#e4ebfc")],
+        style.map("TButton", background=[("disabled", BG), ("active", "#e4ebfc")],
                   foreground=[("disabled", "#64748b")])
-        style.configure("Primary.TButton", font=(self.font_family, 10, "bold"), padding=(20, 7),
+        style.configure("Primary.TButton", font=(self.font_family, 10, "bold"), padding=(15, 7),
                         background=ACCENT, foreground="#ffffff", bordercolor=ACCENT,
                         lightcolor=ACCENT, darkcolor=ACCENT, relief="flat")
         style.map("Primary.TButton", background=[("disabled", "#e1e7f2"), ("active", "#2447b1")],
                   foreground=[("disabled", "#526581"), ("!disabled", "#ffffff")])
+        style.configure("Nav.TButton", font=(self.font_family, 9), padding=(9, 5), background=NAV_FIELD,
+                        foreground=PANEL, bordercolor="#45617e", lightcolor=NAV_FIELD,
+                        darkcolor=NAV_FIELD, relief="flat")
+        style.map("Nav.TButton", background=[("disabled", NAV), ("active", "#334e6b")],
+                  foreground=[("disabled", "#92a7c0"), ("!disabled", PANEL)])
         style.configure("TCheckbutton", font=(self.font_family, 9), padding=(2, 2),
-                        background=BG, foreground=TEXT, indicatorbackground=PANEL)
-        style.map("TCheckbutton", background=[("active", BG)])
+                        background=PANEL, foreground=TEXT, indicatorbackground=PANEL)
+        style.map("TCheckbutton", background=[("active", PANEL)])
         style.configure("TCombobox", padding=(6, 3), bordercolor=BORDER, arrowsize=13,
                         fieldbackground=PANEL, background=PANEL, foreground=TEXT)
         style.map("TCombobox", fieldbackground=[("readonly", PANEL)], selectbackground=[("readonly", PANEL)],
@@ -85,7 +95,9 @@ class Application(TkinterDnD.Tk):
                         bordercolor="#e3eaf7", lightcolor=ACCENT, darkcolor=ACCENT, thickness=8)
         style.configure("TPanedwindow", background=BG)
         style.configure("Sash", sashthickness=7)
-        style.configure("TScrollbar", background="#dce4f1", troughcolor=FIELD, bordercolor=FIELD, arrowsize=11)
+        style.configure("TScrollbar", background="#dce4f1", troughcolor=BG, bordercolor=BG, arrowsize=11)
+        style.configure("Nav.Vertical.TScrollbar", background="#536d8b", troughcolor=NAV_FIELD,
+                        bordercolor=NAV_FIELD, arrowcolor=PANEL)
 
     @staticmethod
     def card(parent):
@@ -98,91 +110,113 @@ class Application(TkinterDnD.Tk):
     def build(self):
         self.style_widgets()
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(3, weight=1, minsize=305)
+        self.rowconfigure(1, weight=1)
 
-        header = tk.Frame(self, bg="#182742", padx=19, pady=10)
+        header = tk.Frame(self, bg=NAV, padx=21, pady=11)
         header.grid(row=0, column=0, sticky="ew")
-        self.label(header, "DS Lingua", background="#182742", color=PANEL,
-                   size=19, bold=True).pack(side="left")
-        self.engine_label = self.label(header, textvariable=self.engine_status, background="#182742", color="#d5e0f6")
+        self.label(header, "DS Lingua", background=NAV, color=PANEL,
+                   size=20, bold=True).pack(side="left")
+        self.label(header, VERSION, background=NAV, color="#9eb4d0", size=9).pack(side="left", padx=12)
+        self.engine_label = self.label(header, textvariable=self.engine_status, background=NAV, color="#c5d5e8")
         self.engine_label.pack(side="right")
 
-        controls = tk.Frame(self, bg=BG)
-        controls.grid(row=1, column=0, sticky="ew", padx=16, pady=(10, 6))
-        settings = tk.Frame(controls, bg=BG)
-        settings.pack(side="top", fill="x")
-        for title, variable in (("Z języka", self.source), ("Na język", self.target)):
-            self.label(settings, title, background=BG, color=MUTED).pack(side="left", padx=(0, 5))
-            ttk.Combobox(settings, textvariable=variable, values=tuple(LANGUAGE_NAMES),
-                         state="readonly", width=10).pack(side="left", padx=(0, 13))
-        self.label(settings, "Model", background=BG, color=MUTED).pack(side="left", padx=(0, 5))
-        self.model_box = ttk.Combobox(settings, textvariable=self.model, state="readonly", width=20)
-        self.model_box.pack(side="left")
-        self.refresh = ttk.Button(settings, text="Odśwież", command=self.load_models)
-        self.refresh.pack(side="left", padx=5)
-        self.start_button = ttk.Button(settings, text="Tłumacz", style="Primary.TButton", command=self.start_translation)
-        self.start_button.pack(side="right")
-        self.stop_button = ttk.Button(settings, text="Przerwij", state="disabled", command=self.stop_translation)
-        self.stop_button.pack(side="right", padx=(5, 6))
+        layout = tk.Frame(self, bg=BG)
+        layout.grid(row=1, column=0, sticky="nsew")
+        layout.columnconfigure(1, weight=1)
+        layout.rowconfigure(0, weight=1)
 
-        options = tk.Frame(controls, bg=BG)
-        options.pack(fill="x", pady=(6, 0))
-        for option, variable in (("OCR skanów", self.ocr), ("Rysunek techniczny", self.drawing),
-                                 ("Ponów podejrzane polecenia", self.retry)):
-            ttk.Checkbutton(options, text=option, variable=variable).pack(side="left", padx=(0, 10))
-        ttk.Button(options, text="Importuj słownik CSV", command=self.import_glossary).pack(side="left")
-        self.export_button = ttk.Button(options, text="Eksportuj", state="disabled", command=self.export)
-        self.export_button.pack(side="right")
-
-        activity_card = self.card(self)
-        activity_card.grid(row=2, column=0, sticky="ew", padx=16, pady=(0, 9))
-        activity_card.columnconfigure(0, weight=1)
-        self.activity_label = self.label(activity_card, textvariable=self.activity, bold=True, size=11)
-        self.activity_label.grid(row=0, column=0, sticky="ew", padx=12, pady=(6, 1))
-        self.label(activity_card, textvariable=self.percent, bold=True, color=ACCENT).grid(row=0, column=1, padx=(0, 10))
-        self.label(activity_card, textvariable=self.clock, color=MUTED).grid(row=0, column=2, padx=(0, 12))
-        self.progress = ttk.Progressbar(activity_card, maximum=100, mode="determinate")
-        self.progress.grid(row=1, column=0, columnspan=3, sticky="ew", padx=12, pady=3)
-        detail = self.label(activity_card, textvariable=self.detail, color=MUTED, size=9, justify="left")
-        detail.grid(row=2, column=0, columnspan=3, sticky="ew", padx=12, pady=(0, 6))
-        activity_card.bind("<Configure>", lambda event: detail.configure(wraplength=max(200, event.width - 26)))
-
-        workspace = tk.Frame(self, bg=BG)
-        workspace.grid(row=3, column=0, sticky="nsew", padx=16)
-        workspace.rowconfigure(0, weight=1)
-        workspace.columnconfigure(1, weight=1)
-        sidebar = self.card(workspace)
-        sidebar.grid(row=0, column=0, sticky="ns", padx=(0, 8))
-        sidebar.columnconfigure(0, weight=1, minsize=185)
-        sidebar.rowconfigure(3, weight=1, minsize=47)
-        sidebar.rowconfigure(5, weight=1, minsize=47)
-        self.label(sidebar, "Dokumenty", bold=True, size=11).grid(row=0, column=0, sticky="ew", padx=10, pady=(7, 4))
-        drop = tk.Frame(sidebar, bg="#edf2ff", highlightbackground="#a6baf1", highlightthickness=1)
-        drop.grid(row=1, column=0, sticky="ew", padx=9)
-        add = ttk.Button(drop, text="Dodaj pliki…", command=self.add)
-        add.pack(fill="x", padx=7, pady=(5, 0))
-        drop_hint = self.label(drop, "Przeciągnij pliki tutaj", background="#edf2ff", color=ACCENT, size=9)
-        drop_hint.pack(pady=(3, 5))
-        self.label(sidebar, textvariable=self.notice, color=MUTED, size=9, wraplength=207,
-                   justify="left").grid(row=2, column=0, sticky="ew", padx=10, pady=4)
+        sidebar = tk.Frame(layout, bg=NAV, padx=13, pady=11)
+        sidebar.grid(row=0, column=0, sticky="ns")
+        sidebar.columnconfigure(0, weight=1, minsize=206)
+        sidebar.rowconfigure(3, weight=1, minsize=50)
+        sidebar.rowconfigure(5, weight=2, minsize=70)
+        self.label(sidebar, "Dokumenty", background=NAV, color=PANEL, bold=True, size=12).grid(
+            row=0, column=0, sticky="ew", pady=(0, 7))
+        drop = tk.Frame(sidebar, bg=NAV_FIELD, highlightthickness=1, highlightbackground="#45617e")
+        drop.grid(row=1, column=0, sticky="ew")
+        drop_hint = self.label(drop, "Upuść pliki tutaj", background=NAV_FIELD, color=PANEL, bold=True, size=10)
+        drop_hint.pack(pady=(9, 3))
+        add = ttk.Button(drop, text="Dodaj z dysku…", style="Nav.TButton", command=self.add)
+        add.pack(fill="x", padx=9, pady=(0, 8))
+        self.label(sidebar, textvariable=self.notice, background=NAV, color=NAV_MUTED, size=9,
+                   wraplength=204, justify="left").grid(row=2, column=0, sticky="ew", pady=5)
         self.listbox = self.sidebar_list(sidebar, row=3, height=2)
         self.listbox.bind("<<ListboxSelect>>", lambda _: self.show())
-        self.label(sidebar, "Fragmenty · ! do sprawdzenia", bold=True, size=9).grid(
-            row=4, column=0, sticky="ew", padx=10, pady=(7, 4))
+        self.label(sidebar, "Fragmenty · ! do sprawdzenia", background=NAV, color=NAV_MUTED, bold=True, size=9).grid(
+            row=4, column=0, sticky="ew", pady=(12, 4))
         self.fragments = self.sidebar_list(sidebar, row=5, height=3)
         self.fragments.bind("<<ListboxSelect>>", self.show_fragment)
         self.fragments.bind("<Double-1>", lambda _: self.edit())
-        self.edit_button = ttk.Button(sidebar, text="Popraw fragment", state="disabled", command=self.edit)
-        self.edit_button.grid(row=6, column=0, sticky="ew", padx=9, pady=(5, 3))
-        self.full_button = ttk.Button(sidebar, text="Pokaż cały dokument", state="disabled", command=self.show)
-        self.full_button.grid(row=7, column=0, sticky="ew", padx=9, pady=(0, 7))
-        compare = ttk.PanedWindow(workspace, orient="horizontal")
-        compare.grid(row=0, column=1, sticky="nsew")
-        self.original = self.reader(compare, "Oryginał")
-        self.translation = self.reader(compare, "Tłumaczenie")
+        self.edit_button = ttk.Button(sidebar, text="Popraw fragment", style="Nav.TButton",
+                                      state="disabled", command=self.edit)
+        self.edit_button.grid(row=6, column=0, sticky="ew", pady=(7, 4))
+        self.full_button = ttk.Button(sidebar, text="Pokaż cały dokument", style="Nav.TButton",
+                                      state="disabled", command=self.show)
+        self.full_button.grid(row=7, column=0, sticky="ew")
 
-        review = self.card(self)
-        review.grid(row=4, column=0, sticky="ew", padx=16, pady=(8, 10))
+        workspace = tk.Frame(layout, bg=BG, padx=14, pady=10)
+        workspace.grid(row=0, column=1, sticky="nsew")
+        workspace.columnconfigure(0, weight=1)
+        workspace.rowconfigure(4, weight=1, minsize=150)
+        self.label(workspace, textvariable=self.document_title, background=BG, bold=True, size=14,
+                   width=1).grid(row=0, column=0, sticky="ew", pady=(0, 7))
+
+        controls = self.card(workspace)
+        controls.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        for column, title, variable, values, width in (
+            (0, "Język dokumentu", self.source, tuple(LANGUAGE_NAMES), 12),
+            (1, "Język tłumaczenia", self.target, tuple(LANGUAGE_NAMES), 12),
+            (2, "Tryb", self.profile, ("Dokładny", "Szybki"), 10),
+        ):
+            self.label(controls, title, color=MUTED, size=9).grid(row=0, column=column, sticky="w", padx=9, pady=(5, 0))
+            ttk.Combobox(controls, textvariable=variable, values=values, state="readonly",
+                         width=width, font=(self.font_family, 10)).grid(row=1, column=column, sticky="ew", padx=9, pady=(1, 7))
+        controls.columnconfigure(3, weight=1)
+        ttk.Button(controls, text="Opcje…", command=self.toggle_options).grid(row=1, column=4, padx=(4, 9), pady=(0, 6))
+
+        self.options = self.card(workspace)
+        self.options.columnconfigure(4, weight=1)
+        self.label(self.options, "Model", color=MUTED, size=9).grid(row=0, column=0, sticky="w", padx=(9, 5), pady=4)
+        self.model_box = ttk.Combobox(self.options, textvariable=self.model, state="readonly", width=20)
+        self.model_box.grid(row=0, column=1, sticky="w", pady=4)
+        self.refresh = ttk.Button(self.options, text="Odśwież", command=self.load_models)
+        self.refresh.grid(row=0, column=2, padx=5, pady=4)
+        ttk.Button(self.options, text="Słownik CSV…", command=self.import_glossary).grid(row=0, column=3, padx=5, pady=4)
+        options_row = tk.Frame(self.options, bg=PANEL)
+        options_row.grid(row=1, column=0, columnspan=5, sticky="ew", padx=8, pady=(0, 4))
+        for title, variable in (("OCR skanów", self.ocr), ("Rysunek techniczny", self.drawing),
+                                ("Korzystaj z pamięci", self.use_memory)):
+            ttk.Checkbutton(options_row, text=title, variable=variable).pack(side="left", padx=(0, 8))
+        self.label(self.options, "Tryb Szybki pomija ponowienia modelu i nadal sprawdza liczby oraz terminy.",
+                   color=MUTED, size=9, wraplength=510, justify="left").grid(
+            row=2, column=0, columnspan=5, sticky="ew", padx=9, pady=(0, 7))
+
+        activity_card = self.card(workspace)
+        activity_card.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        activity_card.columnconfigure(0, weight=1)
+        self.activity_label = self.label(activity_card, textvariable=self.activity, bold=True, size=11)
+        self.activity_label.grid(row=0, column=0, sticky="ew", padx=10, pady=(7, 3))
+        self.start_button = ttk.Button(activity_card, text="Tłumacz", style="Primary.TButton", command=self.start_translation)
+        self.start_button.grid(row=0, column=1, padx=(4, 4), pady=4)
+        self.stop_button = ttk.Button(activity_card, text="Przerwij", state="disabled", command=self.stop_translation)
+        self.stop_button.grid(row=0, column=2, padx=4, pady=4)
+        self.export_button = ttk.Button(activity_card, text="Eksportuj", state="disabled", command=self.export)
+        self.export_button.grid(row=0, column=3, padx=(4, 9), pady=4)
+        self.progress = ttk.Progressbar(activity_card, maximum=100, mode="determinate")
+        self.progress.grid(row=1, column=0, columnspan=2, sticky="ew", padx=(10, 4), pady=3)
+        self.label(activity_card, textvariable=self.percent, bold=True, color=ACCENT).grid(row=1, column=2)
+        self.label(activity_card, textvariable=self.clock, color=MUTED).grid(row=1, column=3)
+        detail = self.label(activity_card, textvariable=self.detail, color=MUTED, size=9, justify="left")
+        detail.grid(row=2, column=0, columnspan=4, sticky="ew", padx=10, pady=(1, 7))
+        activity_card.bind("<Configure>", lambda event: detail.configure(wraplength=max(200, event.width - 22)))
+
+        compare = ttk.PanedWindow(workspace, orient="horizontal")
+        compare.grid(row=4, column=0, sticky="nsew")
+        self.original = self.reader(compare, "Oryginał")
+        self.translation = self.reader(compare, "Tłumaczenie", color=ACCENT)
+
+        review = self.card(workspace)
+        review.grid(row=5, column=0, sticky="ew", pady=(8, 0))
         self.label(review, "Kontrola wymiarów i oznaczeń", bold=True, size=9).pack(anchor="w", padx=10, pady=(4, 0))
         self.findings = self.reader_text(review, height=2, font=(self.font_family, 9))
         for widget in (self, drop, add, drop_hint, self.listbox):
@@ -191,24 +225,30 @@ class Application(TkinterDnD.Tk):
         self.bind("<Control-o>", lambda _: self.add())
         self.show()
 
+    def toggle_options(self):
+        if self.options.winfo_manager():
+            self.options.grid_remove()
+        else:
+            self.options.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+
     def sidebar_list(self, sidebar, *, row, height):
-        frame = tk.Frame(sidebar, bg=FIELD, highlightbackground=BORDER, highlightthickness=1)
-        frame.grid(row=row, column=0, sticky="nsew", padx=9)
+        frame = tk.Frame(sidebar, bg=NAV_FIELD, highlightbackground="#405875", highlightthickness=1)
+        frame.grid(row=row, column=0, sticky="nsew")
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(0, weight=1)
-        box = tk.Listbox(frame, bg=FIELD, fg=TEXT, selectbackground="#dbe6ff", selectforeground="#203d85",
+        box = tk.Listbox(frame, bg=NAV_FIELD, fg=PANEL, selectbackground="#2f5b98", selectforeground=PANEL,
                          highlightthickness=0, borderwidth=0, exportselection=False,
                          activestyle="none", height=height, width=24, font=(self.font_family, 9))
-        scroll = ttk.Scrollbar(frame, command=box.yview)
+        scroll = ttk.Scrollbar(frame, command=box.yview, style="Nav.Vertical.TScrollbar")
         box.configure(yscrollcommand=scroll.set)
         box.grid(row=0, column=0, sticky="nsew", padx=4, pady=2)
         scroll.grid(row=0, column=1, sticky="ns")
         return box
 
-    def reader(self, workspace, title):
+    def reader(self, workspace, title, *, color=TEXT):
         panel = self.card(workspace)
         workspace.add(panel, weight=1)
-        self.label(panel, title, bold=True, size=12).pack(anchor="w", padx=12, pady=(8, 0))
+        self.label(panel, title, bold=True, size=12, color=color).pack(anchor="w", padx=12, pady=(8, 4))
         return self.reader_text(panel, height=6, font=(self.font_family, 11))
 
     @staticmethod
@@ -267,6 +307,9 @@ class Application(TkinterDnD.Tk):
                 self.listbox.selection_clear(0, "end")
                 self.listbox.selection_set(first)
                 self.listbox.see(first)
+                self.clock.set("")
+                self.set_progress(0, 0)
+                self.set_activity("Dokument dodany", "Ustaw języki i kliknij Tłumacz.")
                 self.show()
         if ignored:
             self.notice.set(f"Pominięte pliki · {ignored}. Obsługa PDF, DOCX, XLSX i TXT.")
@@ -323,7 +366,9 @@ class Application(TkinterDnD.Tk):
         self.set_activity("Odczyt dokumentu", path.name, ACCENT)
         self.show()
         digest = self.models.get(model)
-        ocr, retry, drawing = self.ocr.get(), self.retry.get(), self.drawing.get()
+        ocr, drawing, use_memory = self.ocr.get(), self.drawing.get(), self.use_memory.get()
+        retry = self.profile.get() == "Dokładny"
+        parallelism = self.parallelism if model == "translategemma:4b" else 1
 
         def run():
             try:
@@ -331,7 +376,8 @@ class Application(TkinterDnD.Tk):
                 result = translate_file(path, source, target, model, ROOT / "data" / "memory.sqlite",
                                         lambda _: None, self.cancelled.is_set, digest, ocr, glossary, retry, drawing,
                                         on_progress=lambda detail: self.events.put(("progress", detail)),
-                                        on_segment=lambda item: self.events.put(("segment", item)))
+                                        on_segment=lambda item: self.events.put(("segment", item)),
+                                        parallelism=parallelism, use_memory=use_memory)
                 self.events.put(("result", result))
             except Exception as error:
                 self.events.put(("error", str(error)))
@@ -386,6 +432,8 @@ class Application(TkinterDnD.Tk):
                 detail += f" · strony bez tekstu {len(result.missing)}"
             if warnings:
                 detail += f" · do sprawdzenia {warnings}"
+            if result.hits:
+                detail += f" · z pamięci {result.hits}"
             if not translated:
                 self.set_activity("Brak tłumaczenia", detail, BAD)
             elif failed or result.missing:
@@ -469,6 +517,7 @@ class Application(TkinterDnD.Tk):
     def show(self):
         self.fragments.delete(0, "end")
         path = self.selected()
+        self.document_title.set(path.name if path else "Wybierz dokument")
         self.sync_actions()
         if self.active and path == self.active:
             location = "Pozycja" if path.suffix.lower() in TYPES else "Strona"
@@ -640,7 +689,8 @@ def main():
         try:
             app = Application()
             try:
-                app.geometry("910x610")
+                width, height = app.minsize()
+                app.geometry(f"{width}x{height}")
                 app.update()
                 drop_pdf(app, ROOT / "fixture.pdf")
                 app.update_idletasks()
@@ -657,18 +707,22 @@ def main():
             (ROOT / "gui-smoke-error.txt").write_text(traceback.format_exc(), encoding="utf-8")
             raise SystemExit(1)
         return
-    with local_runtime(ROOT):
+    with local_runtime(ROOT) as parallelism:
         if len(sys.argv) > 1 and sys.argv[1] == "--translate-smoke-test":
             status = ROOT / "smoke.json"
             try:
                 from desktop_smoke import translate_pdf
 
-                result, interface = translate_pdf(Application(), ROOT / "fixture.pdf")
+                result, interface = translate_pdf(Application(parallelism), ROOT / "fixture.pdf")
                 translations = [item.translation for item in result.segments]
                 issues = [note for item in result.segments for note in item.notes if note not in item.source_notes]
                 assert any(item.source_notes for item in result.segments if item.page == 3), "OCR review status missing"
                 assert {item.page for item in result.segments} == {1, 2, 3} and not result.missing and not issues, (translations, result.missing, issues)
                 assert any("pomp" in value.casefold() for value in translations), translations
+                cached = translate_file(ROOT / "fixture.pdf", "en", "pl", "translategemma:4b",
+                                        ROOT / "data" / "memory.sqlite", lambda _: None, lambda: False,
+                                        ocr=True, parallelism=parallelism)
+                assert cached.hits == len(result.segments) and cached.segments == result.segments, cached
                 checks = {}
                 glossary = coating_terms("en", "pl", ())
                 examples = (
@@ -699,6 +753,10 @@ def main():
                 status.write_text(json.dumps({"text": translations, "read_seconds": result.read_seconds,
                                               "ocr_seconds": result.ocr_seconds,
                                               "translation_seconds": result.translation_seconds,
+                                              "model_workers": parallelism,
+                                              "memory_hits": result.hits,
+                                              "memory_replay_seconds": cached.translation_seconds,
+                                              "memory_replay_hits": cached.hits,
                                               "interface": interface,
                                               "coating_checks": checks},
                                              ensure_ascii=False), encoding="utf-8")
@@ -706,7 +764,7 @@ def main():
                 status.write_text(json.dumps({"error": str(error)}), encoding="utf-8")
                 raise SystemExit(1) from error
             return
-        Application().mainloop()
+        Application(parallelism).mainloop()
 
 
 if __name__ == "__main__":

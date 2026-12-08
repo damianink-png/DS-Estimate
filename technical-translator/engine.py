@@ -10,7 +10,8 @@ import subprocess
 import tempfile
 import sys
 import time
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -278,6 +279,9 @@ def memory_connection(database):
     database.parent.mkdir(parents=True, exist_ok=True)
     cache = sqlite3.connect(database)
     cache.execute("CREATE TABLE IF NOT EXISTS translations (key TEXT PRIMARY KEY, text TEXT NOT NULL)")
+    cache.execute("""CREATE TABLE IF NOT EXISTS translation_candidates (
+        key TEXT PRIMARY KEY, text TEXT NOT NULL, notes TEXT NOT NULL
+    )""")
     cache.execute("""CREATE TABLE IF NOT EXISTS approved (
         source_language TEXT, target_language TEXT, original TEXT, translation TEXT,
         PRIMARY KEY (source_language, target_language, original)
@@ -291,9 +295,17 @@ def approve(database, source, target, original, translation):
                       (source, target, original, translation))
 
 
+def remembered_translation(cache, key):
+    saved = cache.execute("SELECT text, notes FROM translation_candidates WHERE key = ?", (key,)).fetchone()
+    if saved:
+        return saved[0], tuple(json.loads(saved[1]))
+    legacy = cache.execute("SELECT text FROM translations WHERE key = ?", (key,)).fetchone()
+    return (legacy[0], ()) if legacy else None
+
+
 def translate_file(path, source, target, model, database, progress, cancelled,
                    model_digest=None, ocr=False, glossary=(), retry=True, drawing=False, *,
-                   on_progress=None, on_segment=None):
+                   on_progress=None, on_segment=None, parallelism=1, use_memory=True):
     if source == target or source not in LANGUAGES or target not in LANGUAGES:
         raise ValueError("Wybierz dwa różne języki.")
     if model.endswith(":cloud"):
@@ -340,40 +352,67 @@ def translate_file(path, source, target, model, database, progress, cancelled,
         raise ValueError("Nie znaleziono tekstu do tłumaczenia.")
     result = TranslationResult([], missing, read_time, ocr_time, 0, 0, source, target, glossary, office_digest)
     started = time.monotonic()
-    with closing(memory_connection(database)) as cache, cache:
-        for index, (page, text) in enumerate(chunks, 1):
+    location = "strona" if path.suffix.lower() == ".pdf" else "pozycja"
+    width = 2 if parallelism > 1 and len(chunks) > 1 else 1
+    reusable = {}
+    with closing(memory_connection(database)) as cache, cache, ExitStack() as stack:
+        pool = ThreadPoolExecutor(max_workers=width) if width > 1 else None
+        if pool:
+            stack.callback(pool.shutdown, cancel_futures=True)
+        for offset in range(0, len(chunks), width):
             if cancelled():
                 return None
-            location = "strona" if path.suffix.lower() == ".pdf" else "pozycja"
-            progress(f"Tłumaczenie {index}/{len(chunks)} · {location} {page}")
-            if on_progress:
-                on_progress(DocumentProgress("translate", index - 1, len(chunks), page, text if index == 1 else ""))
-            terms = relevant_terms(text, glossary)
-            approval = cache.execute(
-                "SELECT translation FROM approved WHERE source_language = ? AND target_language = ? AND original = ?",
-                (source, target, text),
-            ).fetchone()
-            key = hashlib.sha256(json.dumps(
-                [6, model, model_digest, source, target, text, terms, retry], ensure_ascii=False
-            ).encode("utf-8")).hexdigest()
-            cached = cache.execute("SELECT text FROM translations WHERE key = ?", (key,)).fetchone() if model_digest else None
-            failed = False
-            if approval or cached:
-                translated = (approval or cached)[0]
-                notes = findings(text, translated, source, target, terms)
-                result.hits += 1
-            else:
-                translated, notes, failed = translate_with_recovery(text, source, target, model, terms, retry)
-                if model_digest and not notes and not failed and page not in source_notes:
-                    cache.execute("INSERT OR REPLACE INTO translations VALUES (?, ?)", (key, translated))
-                    cache.commit()
-            warnings = source_notes.get(page, ())
-            item = Segment(page, text, translated, warnings + notes, bool(approval), failed, warnings)
-            result.segments.append(item)
-            if on_segment:
-                on_segment(item)
-            if on_progress:
-                on_progress(DocumentProgress("translate", index, len(chunks), page))
+            batch = []
+            jobs = {}
+            for page, text in chunks[offset:offset + width]:
+                terms = relevant_terms(text, glossary)
+                approval = cache.execute(
+                    "SELECT translation FROM approved WHERE source_language = ? AND target_language = ? AND original = ?",
+                    (source, target, text),
+                ).fetchone()
+                key = hashlib.sha256(json.dumps(
+                    [6, model, model_digest, source, target, text, terms, retry], ensure_ascii=False
+                ).encode("utf-8")).hexdigest()
+                saved = reusable.get(key)
+                if saved is None and use_memory and model_digest and not approval:
+                    saved = remembered_translation(cache, key)
+                if pool and not approval and saved is None and key not in jobs:
+                    jobs[key] = pool.submit(translate_with_recovery, text, source, target, model, terms, retry)
+                batch.append((page, text, terms, approval, key, saved))
+
+            for index, (page, text, terms, approval, key, saved) in enumerate(batch, offset + 1):
+                if cancelled():
+                    return None
+                progress(f"Tłumaczenie {index}/{len(chunks)} · {location} {page}")
+                if on_progress:
+                    on_progress(DocumentProgress("translate", index - 1, len(chunks), page, text if index == 1 else ""))
+                cached = saved or reusable.get(key)
+                failed = False
+                if approval:
+                    translated = approval[0]
+                    notes = findings(text, translated, source, target, terms)
+                    result.hits += 1
+                elif cached:
+                    translated, notes = cached
+                    notes = tuple(dict.fromkeys(notes + findings(text, translated, source, target, terms)))
+                    result.hits += 1
+                else:
+                    job = jobs.pop(key, None)
+                    translated, notes, failed = (job.result() if job else
+                                                 translate_with_recovery(text, source, target, model, terms, retry))
+                    if not failed:
+                        reusable[key] = (translated, notes)
+                        if model_digest:
+                            cache.execute("INSERT OR REPLACE INTO translation_candidates VALUES (?, ?, ?)",
+                                          (key, translated, json.dumps(notes, ensure_ascii=False)))
+                            cache.commit()
+                warnings = source_notes.get(page, ())
+                item = Segment(page, text, translated, warnings + notes, bool(approval), failed, warnings)
+                result.segments.append(item)
+                if on_segment:
+                    on_segment(item)
+                if on_progress:
+                    on_progress(DocumentProgress("translate", index, len(chunks), page))
     if cancelled():
         return None
     result.translation_seconds = time.monotonic() - started
