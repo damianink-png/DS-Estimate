@@ -10,9 +10,12 @@ def drop_pdf(app, path):
                        ("_typelist", "DND_Files"), ("_types", "DND_Files"), ("_action", "copy"),
                        ("_actionlist", "copy"), ("_codelist", "")):
         app.tk.call("set", f"{namespace}::{key}", value)
-    app.tk.call(f"{namespace}::SetDroppedData", (path.as_posix(), path.as_posix()))
-    assert app.tk.call(f"{namespace}::HandleDrop", widget, widget, "", 20, 20, 0) == "copy"
-    assert app.files == [path] and app.selected() == path
+    name = path.as_posix()
+    for data in (name, (name, name)):
+        app.tk.call(f"{namespace}::SetDroppedData", data)
+        assert app.tk.call(f"{namespace}::HandleDrop", widget, widget, "", 20, 20, 0) == "copy"
+        assert app.files == [path] and app.selected() == path
+        assert "Pominięte" not in app.notice.get()
 
 
 def translate_pdf(app, path):

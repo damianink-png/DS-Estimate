@@ -226,19 +226,33 @@ class Application(TkinterDnD.Tk):
         self.add_files(names)
 
     def drop_files(self, event):
+        data = event.data
         try:
-            self.add_files(self.tk.splitlist(event.data))
+            names = self.tk.splitlist(data)
         except tk.TclError:
+            names = ()
+        # Some drag sources send a single unquoted path instead of a Tcl list.
+        if isinstance(data, str) and names != (data,) and self.supported_file(Path(data)):
+            names = (data,)
+        if not names:
             self.notice.set("Nie udało się odczytać upuszczonych plików.")
             return "refuse_drop"
+        self.add_files(names)
         return COPY
+
+    @staticmethod
+    def supported_file(path):
+        try:
+            return path.suffix.lower() in DOCUMENT_TYPES and path.is_file()
+        except OSError:
+            return False
 
     def add_files(self, names):
         first = len(self.files)
         ignored = 0
         for name in names:
             path = Path(name)
-            if path.suffix.lower() not in DOCUMENT_TYPES or not path.is_file():
+            if not self.supported_file(path):
                 ignored += 1
             elif path not in self.files:
                 self.files.append(path)
@@ -622,8 +636,13 @@ def main():
 
         app = Application()
         try:
+            app.geometry("910x610")
             app.update()
             drop_pdf(app, ROOT / "fixture.pdf")
+            assert all(widget.winfo_ismapped() for widget in (
+                app.start_button, app.stop_button, app.progress, app.export_button,
+                app.listbox, app.original, app.translation,
+            ))
         finally:
             app.destroy()
         return
