@@ -59,6 +59,25 @@ jobs:
             Write-Warning "OCR runtime unavailable: $_"
             if (Test-Path ocr) { Remove-Item ocr -Recurse -Force }
           }
+      - name: Prepare pinned offline LibreDWG converter
+        run: |
+          $ErrorActionPreference = 'Stop'
+          try {
+            $url = 'https://github.com/LibreDWG/libredwg/releases/download/0.15/libredwg-0.15-win64.zip'
+            Invoke-WebRequest $url -OutFile libredwg.zip
+            if ((Get-FileHash libredwg.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd1470a554df855d6adc6423e6e6dc564ff1ac64506d552c34816ce6b454e23da') { throw 'LibreDWG binary checksum mismatch' }
+            Expand-Archive -LiteralPath libredwg.zip -DestinationPath tools/libredwg -Force
+            $exe = Get-ChildItem tools/libredwg -Filter dwg2dxf.exe -File -Recurse | Select-Object -First 1
+            if (-not $exe) { throw 'dwg2dxf.exe missing' }
+            & $exe.FullName --version
+            if ($LASTEXITCODE -ne 0) { throw 'LibreDWG runtime failed' }
+            Invoke-WebRequest 'https://ftp.gnu.org/gnu/libredwg/libredwg-0.15.tar.xz' -OutFile tools/libredwg/libredwg-0.15.tar.xz
+            if ((Get-FileHash tools/libredwg/libredwg-0.15.tar.xz -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'fa24ad4798fcb68ac3432bc6658f037a58d094bde764fa2ca32d86a25266b48d') { throw 'LibreDWG source checksum mismatch' }
+            @('GNU LibreDWG 0.15 (GPL-3.0-or-later)','Binary: '+$url,'Source: https://ftp.gnu.org/gnu/libredwg/libredwg-0.15.tar.xz','Corresponding upstream source archive included. See its COPYING and bundled notices.') | Set-Content tools/libredwg/SOURCES.txt
+          } catch {
+            Write-Warning "Offline LibreDWG unavailable: $_"
+            if (Test-Path tools/libredwg) { Remove-Item tools/libredwg -Recurse -Force }
+          }
       - name: Engine regression tests
         run: |
           python -m pip install -r requirements.txt pyinstaller pytest
@@ -97,6 +116,10 @@ jobs:
           Copy-Item LICENSE,README.md,README-0.3.md,test-results.xml portable/
           if (Test-Path ocr/tesseract.exe) { Copy-Item ocr -Destination portable/ocr -Recurse }
           else { Set-Content portable/OCR-NIEDOSTEPNY.txt 'OCR wymaga lokalnego Tesseract; pozostale funkcje nie wymagaja OCR.' }
+          if (Test-Path tools/libredwg) {
+            New-Item -ItemType Directory -Force portable/tools | Out-Null
+            Copy-Item tools/libredwg -Destination portable/tools/libredwg -Recurse
+          } else { Set-Content portable/DWG-NIEDOSTEPNY.txt 'DWG wymaga lokalnego konwertera; DXF dziala niezaleznie.' }
           @'
           import zipfile
           from pathlib import Path
