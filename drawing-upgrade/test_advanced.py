@@ -118,3 +118,21 @@ def test_pdf_drawing_number(tmp_path):
 def test_no_formula_in_report():
     assert A.safe_cell('=SUM(1,2)').startswith("'")
     assert A.safe_cell('ABC-123')=='ABC-123'
+
+
+def test_bundled_dwg_roundtrip(tmp_path):
+    import subprocess
+    root=Path(__file__).parent/'tools'/'libredwg'
+    exes=list(root.rglob('dxf2dwg.exe')) if root.is_dir() else []
+    if not exes:pytest.skip('Bundled LibreDWG unavailable')
+    paths=[]
+    for i,rad in enumerate((12.,14.)):
+        dxf=tmp_path/f'sample_{i}.dxf';dwg=dxf.with_suffix('.dwg')
+        makecad(dxf,rad=rad)
+        cmd=[str(exes[0]),'--as','r2000','-o',str(dwg),str(dxf)]
+        p=subprocess.run(cmd,capture_output=True,timeout=60)
+        assert dwg.is_file() and p.returncode==0,(p.returncode,p.stderr[-1000:])
+        paths.append(dwg)
+    docs=[E.open_document(p) for p in paths]
+    r,n=A.cad_compare(docs,[0,0],.05)
+    assert r.added>0 and r.removed>0,(r.changes,n)
