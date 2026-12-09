@@ -19,11 +19,11 @@ def hatch_candidates(items,px_per_mm):
         if length<2*px_per_mm:continue
         angle=math.atan2(d[1],d[0])%math.pi
         if min(abs(angle),abs(angle-math.pi/2),abs(angle-math.pi))<math.radians(12):continue
-        k=round(math.degrees(angle)/2)
+        k=int(math.floor(math.degrees(angle)/3+.500000001))
         groups.setdefault((k,it['style'],round(it['w']/max(.01,px_per_mm*.03))),[]).append((i,p,q))
     for (k,_,_),rows in groups.items():
         if len(rows)<6:continue
-        th=math.radians(k*2);u=np.array([math.cos(th),math.sin(th)]);v=np.array([-u[1],u[0]])
+        th=math.radians(k*3);u=np.array([math.cos(th),math.sin(th)]);v=np.array([-u[1],u[0]])
         data=[]
         for i,p,q in rows:
             a,b=sorted((float(p@u),float(q@u)));n=float((p+q)@v/2)
