@@ -7,6 +7,7 @@ def replace(path,old,new):
     if s.count(old)!=1:raise RuntimeError(f'{path}: expected one matching source fragment: {old[:120]}')
     p.write_text(s.replace(old,new),encoding='utf-8')
 
+replace('engine.py',"d=read_cad(p); return Document(p,list(d.layout_names()),'cad')","d=read_cad(p); names=list(d.layout_names()); names.sort(key=lambda n:(not bool(len(d.layout(n))),n.casefold()!='model')); return Document(p,names,'cad')")
 replace('engine.py','    ah,aw=a.shape; bh,bw=b.shape;', '''    from session10 import exact_translation
     proved=exact_translation(a,b)
     if proved is not None:return proved
