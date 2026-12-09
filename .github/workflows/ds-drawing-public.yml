@@ -1,7 +1,7 @@
 name: DS Drawing Compare - public drawing tests and benchmark
 on:
   push:
-    branches: [ds-drawing-compare-v0.14]
+    branches: [ds-drawing-compare-v0.15]
     paths:
       - 'drawing-benchmark/**'
       - '.github/workflows/ds-drawing-public.yml'
@@ -11,7 +11,7 @@ permissions:
 jobs:
   public:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -23,11 +23,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Prepare baseline 0.9 and 0.14
+      - name: Prepare baseline 0.9 and 0.15
         run: |
           unzip -q DS_Drawing_Compare_0.4_Svelte_Tauri-3.zip
           cd DS-Drawing-Compare-0.4
-          cp ../drawing-upgrade/{advanced.py,test_advanced.py,refine.py,test_refine.py,session10.py,test_session10.py,advisory11.py,test_advisory11.py,review12.py,test_review12.py,impact13.py,test_impact13.py,mixed14.py,test_mixed14.py} .
+          cp ../drawing-upgrade/{advanced.py,test_advanced.py,refine.py,test_refine.py,session10.py,test_session10.py,advisory11.py,test_advisory11.py,review12.py,test_review12.py,impact13.py,test_impact13.py,mixed14.py,test_mixed14.py,series15.py,test_series15.py} .
           cp ../drawing-upgrade/{CompareModes.svelte,Detached.svelte} src/
           python ../drawing-upgrade/apply.py
           python ../drawing-upgrade/apply_09.py
@@ -38,6 +38,7 @@ jobs:
           python ../drawing-upgrade/apply_12.py
           python ../drawing-upgrade/apply_13.py
           python ../drawing-upgrade/apply_14.py
+          python ../drawing-upgrade/apply_15.py
       - name: Public drawing pilot
         run: |
           cd DS-Drawing-Compare-0.4
@@ -47,18 +48,18 @@ jobs:
         run: |
           cd baseline09
           PYTHONPATH=. python ../drawing-benchmark/benchmark.py --upstream ../upstream-zgmax/programm --out ../benchmark-09
-      - name: Benchmark 0.14
+      - name: Benchmark 0.15
         if: always()
         run: |
           cd DS-Drawing-Compare-0.4
-          sed 's/DS 0.9/DS 0.14/g' ../drawing-benchmark/benchmark.py > benchmark14.py
-          PYTHONPATH=. python benchmark14.py --upstream ../upstream-zgmax/programm --out ../benchmark-14
+          sed 's/DS 0.9/DS 0.15/g' ../drawing-benchmark/benchmark.py > benchmark15.py
+          PYTHONPATH=. python benchmark15.py --upstream ../upstream-zgmax/programm --out ../benchmark-15
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DS-Drawing-Compare-0.14-public-tests-and-benchmark
+          name: DS-Drawing-Compare-0.15-public-tests-and-benchmark
           path: |
             public-results/
             benchmark-09/
-            benchmark-14/
+            benchmark-15/
           if-no-files-found: warn
