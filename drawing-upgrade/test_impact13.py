@@ -51,3 +51,15 @@ def test_session_review_requires_same_result(tmp_path):
     assert not changed['review_restore']['restored']
     b[10:30,10:30]=0;Image.fromarray(b).save(q)
     with pytest.raises(ValueError):process({'op':'load_session','path':saved['path']},cache)
+
+
+@pytest.mark.parametrize('k',[1,2,3])
+def test_exact_quarter_turn_proof(k):
+    import session10 as S
+    import engine as E
+    a=np.full((137,201),255,np.uint8);cv2.rectangle(a,(20,15),(180,103),0,2);cv2.circle(a,(51,44),11,0,2)
+    b=np.pad(np.rot90(a,k),((9,17),(13,4)),constant_values=255)
+    M,q,method=S.exact_translation(a,b)
+    assert q==1 and np.array_equal(a,E.warp(b,M,a.shape))
+    b[25,25]=127
+    assert S.exact_translation(a,b) is None
