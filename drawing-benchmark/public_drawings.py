@@ -64,6 +64,26 @@ def pilot(path,url,digest):
             r,ms=compare(a,moved)
             # Known addition should remain and false removals should be zero.
             report(url,f'added circle + translation {dx},{dy}',r,ms,r.added>0 and r.removed==0,sha256=digest,roi=roi)
+    # Reproducible robustness matrix: 60 rigid transforms per actual source,
+    # 24 controlled edit cases per source if the blank region is large enough.
+    # These are variants of the same six public drawings, not 500 independent drawings.
+    if os.environ.get('DS_EXTENDED','1')=='1':
+        for k in range(4):
+            for j in range(15):
+                dy=5+j;dx=21-j
+                rot=np.ascontiguousarray(np.rot90(a,k))
+                moved=np.pad(rot,((dy,25-dy),(dx,25-dx)),constant_values=255)
+                r,ms=compare(a,moved)
+                report(url,f'matrix rigid k={k} dx={dx} dy={dy}',r,ms,r.added+r.removed==0,sha256=digest)
+        for radius in range(4,16):
+            if radius>dist-5:
+                append(url,f'matrix circle radius {radius}','SKIP',reason='No suitable blank ROI')
+                continue
+            edited=a.copy();cv2.circle(edited,(x,y),radius,0,2)
+            r,ms=compare(a,edited,False)
+            report(url,f'matrix add circle radius {radius}',r,ms,r.added>0 and r.removed==0,sha256=digest)
+            r,ms=compare(edited,a,False)
+            report(url,f'matrix remove circle radius {radius}',r,ms,r.removed>0 and r.added==0,sha256=digest)
     # Full application bridge on unmodified real PDF/DXF: raster + native vector.
     t=time.perf_counter()
     d=process({'op':'compare','docs':[{'path':str(path),'page':0}]*2,'settings':{'dpi':100,'auto':False}},WORK/'cache')
