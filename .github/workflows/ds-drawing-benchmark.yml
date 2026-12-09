@@ -1,0 +1,43 @@
+name: DS Drawing Compare - benchmark ZGmax
+on:
+  push:
+    branches: [ds-drawing-compare-v0.9]
+    paths:
+      - '.github/workflows/ds-drawing-benchmark.yml'
+      - 'drawing-benchmark/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: maxwxyz/ZGmax
+          ref: 4e9797d07176f1d38f860d88a7e3b79266aa8833
+          path: upstream-zgmax
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apply source upgrades
+        run: |
+          unzip -q DS_Drawing_Compare_0.4_Svelte_Tauri-3.zip
+          cd DS-Drawing-Compare-0.4
+          cp ../drawing-upgrade/{advanced.py,test_advanced.py,refine.py,test_refine.py} .
+          python ../drawing-upgrade/apply.py
+          python ../drawing-upgrade/apply_09.py
+          python -m pip install -r requirements.txt
+      - name: Compare both raster engines
+        run: |
+          cd DS-Drawing-Compare-0.4
+          PYTHONPATH=. python ../drawing-benchmark/benchmark.py --upstream ../upstream-zgmax/programm --out ../benchmark-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DS-Drawing-Compare-0.9-ZGmax-benchmark
+          path: benchmark-results/
+          if-no-files-found: warn
