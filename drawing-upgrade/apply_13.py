@@ -53,3 +53,9 @@ p.write_text(s+"""
 - Pomocnicza klasyfikacja zmian oznaczeń technicznych: gwinty, fazy, chropowatość, tolerancje, NDT, obróbka cieplna, powłoki, spoiny, materiały, profile, głębokości, normy. Możliwe procesy produkcyjne i filtry. Nie jest pełną interpretacją geometrii ani norm.
 - Status do sprawdzenia/sprawdzono/nieistotna oraz komentarze w sesji; odtwarzanie tylko przy identycznej sygnaturze wyniku i źródeł. Raport wpływu na produkcję CSV i statusy w PDF/CSV. Nigdy automatycznie nie zatwierdza zmian.
 """,encoding='utf-8')
+
+
+replace('engine.py','    return M,float(quality),name',"""    from impact13 import refine_integer_shift
+    M,snapped=refine_integer_shift(a,b,M,float(quality))
+    if snapped:name+=' + pełna rozdzielczość'
+    return M,float(quality),name""")
