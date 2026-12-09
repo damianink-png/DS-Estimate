@@ -81,3 +81,12 @@ p.write_text(s+"""
 - Weryfikacja zmian i komentarze z bieżącej sesji eksportowane do CSV i PDF. Raport PDF jest rastrowym podglądem z adnotacjami, nie oryginałem produkcyjnym.
 - Podpowiedzi zmian wartości jawnych opisów średnicy/promienia/Ra/spoin. Nie są rozpoznaniem geometrii otworu ani interpretacją graficznych symboli.
 """,encoding='utf-8')
+
+replace('bridge.py',"    if s['scanHatch']:", """    if all(d.kind=='cad' for d in docs):
+        try:
+            circles,cnote=R12.circle_changes(docs,[int(d.get('page',0)) for d in specs],s['vectorTolerance'])
+            annotations.extend(circles)
+            if cnote:note+=' '+cnote
+        except Exception as e:note+=' Okręgi CAD nieodczytane: '+str(e)
+    if s['scanHatch']:""")
+replace('src/App.svelte','Tabliczka / BOM – {annotations.length} możliwych zmian','Dane techniczne / BOM – {annotations.length} możliwych zmian')
