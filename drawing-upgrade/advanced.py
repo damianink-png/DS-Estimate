@@ -218,7 +218,7 @@ def batch(req,cache):
     import pymupdf as fitz
     # Use a font supporting Polish, from matplotlib dependency, and paginate.
     from matplotlib import font_manager
-    font=font_manager.findfont('DejaVu Sans')
+    font=str(font_manager.findfont('DejaVu Sans'))
     pdf=fitz.open()
     for start in range(0,max(1,len(rows)),24):
         pg=pdf.new_page(width=842,height=595);pg.insert_font(fontname='DSFont',fontfile=font)
