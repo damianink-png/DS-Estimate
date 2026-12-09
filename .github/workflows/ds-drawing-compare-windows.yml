@@ -34,6 +34,15 @@ jobs:
           python -m pytest -q
           python -m PyInstaller --noconfirm --clean --onefile --name ds-engine --distpath engine-dist --workpath engine-build --collect-all pymupdf --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all ezdxf --collect-data matplotlib bridge.py
           Copy-Item engine-dist/ds-engine.exe src-tauri/binaries/ds-engine-x86_64-pc-windows-msvc.exe
+      - name: Configure Svelte diagnostics
+        run: |
+          @'
+          import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
+          export default { preprocess: vitePreprocess() };
+          '@ | Set-Content svelte.config.js -Encoding utf8NoBOM
+          $ts = Get-Content tsconfig.json -Raw | ConvertFrom-Json
+          $ts.compilerOptions | Add-Member -NotePropertyName noEmit -NotePropertyValue $true -Force
+          $ts | ConvertTo-Json -Depth 20 | Set-Content tsconfig.json -Encoding utf8NoBOM
       - name: Check and build Svelte
         run: |
           npm install
@@ -48,7 +57,18 @@ jobs:
           Copy-Item src-tauri/target/release/ds-drawing-compare.exe portable/DS-Drawing-Compare.exe
           Copy-Item src-tauri/binaries/ds-engine-x86_64-pc-windows-msvc.exe portable/ds-engine.exe
           Copy-Item LICENSE,README.md portable/
-          Copy-Item ../DS_Drawing_Compare_0.4_Svelte_Tauri-3.zip portable/source.zip
+          @'
+          import zipfile
+          from pathlib import Path
+          with zipfile.ZipFile('../DS_Drawing_Compare_0.4_Svelte_Tauri-3.zip') as original, zipfile.ZipFile('portable/source.zip','w',zipfile.ZIP_DEFLATED) as out:
+              for item in original.infolist():
+                  if item.filename != 'DS-Drawing-Compare-0.4/tsconfig.json':
+                      out.writestr(item, original.read(item))
+              for name in ('tsconfig.json','svelte.config.js'):
+                  out.write(name,'DS-Drawing-Compare-0.4/'+name)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Source packaging failed' }
+          Copy-Item ../.github/workflows/ds-drawing-compare-windows.yml portable/build-recipe.yml
           Set-Content -Path request.json -Value '{"op":"ping"}' -Encoding utf8NoBOM
           & portable/ds-engine.exe request.json response.json cache-smoke
           if ($LASTEXITCODE -ne 0) { throw 'Sidecar failed' }
