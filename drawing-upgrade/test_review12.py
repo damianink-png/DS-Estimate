@@ -37,3 +37,14 @@ def test_full_review_report(tmp_path):
         assert len(pdf)==len(d['results'])
         ann=list(pdf[0].annots())
         assert ann and 'Sprawdzono średnicę' in ann[0].info['content']
+
+
+def test_circle_diameter_geometry(tmp_path):
+    import ezdxf
+    from types import SimpleNamespace
+    docs=[]
+    for i,diam in enumerate((50,55)):
+        d=ezdxf.new(units=4);d.modelspace().add_circle((20,30),diam/2);d.modelspace().add_circle((20,30),5)
+        p=tmp_path/f'{i}.dxf';d.saveas(p);docs.append(SimpleNamespace(path=p,pages=['Model']))
+    rows,note=R.circle_changes(docs,[0,0],.1)
+    assert len(rows)==1 and rows[0]['old']=='Ø50 mm' and rows[0]['new'].startswith('Ø55 mm'),rows
