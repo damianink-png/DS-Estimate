@@ -1,7 +1,7 @@
-name: DS Drawing Compare 0.12 beta - Windows portable
+name: DS Drawing Compare 0.13 beta - Windows portable
 on:
   push:
-    branches: [ds-drawing-compare-v0.12]
+    branches: [ds-drawing-compare-v0.13]
     paths:
       - '.github/workflows/ds-drawing-compare-windows.yml'
       - 'drawing-upgrade/**'
@@ -24,9 +24,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Apply 0.5 - 0.12 patches
+      - name: Apply 0.5 - 0.13 patches
         run: |
-          Copy-Item ../drawing-upgrade/advanced.py,../drawing-upgrade/test_advanced.py,../drawing-upgrade/refine.py,../drawing-upgrade/test_refine.py,../drawing-upgrade/session10.py,../drawing-upgrade/test_session10.py,../drawing-upgrade/advisory11.py,../drawing-upgrade/test_advisory11.py,../drawing-upgrade/review12.py,../drawing-upgrade/test_review12.py .
+          Copy-Item ../drawing-upgrade/advanced.py,../drawing-upgrade/test_advanced.py,../drawing-upgrade/refine.py,../drawing-upgrade/test_refine.py,../drawing-upgrade/session10.py,../drawing-upgrade/test_session10.py,../drawing-upgrade/advisory11.py,../drawing-upgrade/test_advisory11.py,../drawing-upgrade/review12.py,../drawing-upgrade/test_review12.py,../drawing-upgrade/impact13.py,../drawing-upgrade/test_impact13.py .
           Copy-Item ../drawing-upgrade/CompareModes.svelte,../drawing-upgrade/Detached.svelte src/
           python ../drawing-upgrade/apply.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -38,7 +38,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python ../drawing-upgrade/apply_12.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m compileall -q advanced.py bridge.py engine.py views.py vector_engine.py test_advanced.py refine.py test_refine.py session10.py test_session10.py advisory11.py test_advisory11.py review12.py test_review12.py
+          python ../drawing-upgrade/apply_13.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m compileall -q advanced.py bridge.py engine.py views.py vector_engine.py test_advanced.py refine.py test_refine.py session10.py test_session10.py advisory11.py test_advisory11.py review12.py test_review12.py impact13.py test_impact13.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Prepare required offline OCR runtime
         run: |
@@ -100,7 +102,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DS-Drawing-Compare-0.12-tests
+          name: DS-Drawing-Compare-0.13-tests
           path: DS-Drawing-Compare-0.4/test-results.xml
           if-no-files-found: warn
       - uses: actions/setup-node@v4
@@ -141,14 +143,15 @@ jobs:
                   if item.is_dir(): continue
                   name=item.filename.split('/',1)[1]
                   p=Path(name)
-                  out.write(p,'DS-Drawing-Compare-0.12/'+name)
-              for name in ('advanced.py','test_advanced.py','refine.py','test_refine.py','session10.py','test_session10.py','advisory11.py','test_advisory11.py','review12.py','test_review12.py','src/CompareModes.svelte','src/Detached.svelte','svelte.config.js','package-lock.json'):
-                  out.write(name,'DS-Drawing-Compare-0.12/'+name)
-              out.write('../drawing-upgrade/apply.py','DS-Drawing-Compare-0.12/upgrade-recipe.py')
-              out.write('../drawing-upgrade/apply_09.py','DS-Drawing-Compare-0.12/upgrade-09-recipe.py')
-              out.write('../drawing-upgrade/apply_10.py','DS-Drawing-Compare-0.12/upgrade-10-recipe.py')
-              out.write('../drawing-upgrade/apply_11.py','DS-Drawing-Compare-0.12/upgrade-11-recipe.py')
-              out.write('../drawing-upgrade/apply_12.py','DS-Drawing-Compare-0.12/upgrade-12-recipe.py')
+                  out.write(p,'DS-Drawing-Compare-0.13/'+name)
+              for name in ('advanced.py','test_advanced.py','refine.py','test_refine.py','session10.py','test_session10.py','advisory11.py','test_advisory11.py','review12.py','test_review12.py','impact13.py','test_impact13.py','src/CompareModes.svelte','src/Detached.svelte','svelte.config.js','package-lock.json'):
+                  out.write(name,'DS-Drawing-Compare-0.13/'+name)
+              out.write('../drawing-upgrade/apply.py','DS-Drawing-Compare-0.13/upgrade-recipe.py')
+              out.write('../drawing-upgrade/apply_09.py','DS-Drawing-Compare-0.13/upgrade-09-recipe.py')
+              out.write('../drawing-upgrade/apply_10.py','DS-Drawing-Compare-0.13/upgrade-10-recipe.py')
+              out.write('../drawing-upgrade/apply_11.py','DS-Drawing-Compare-0.13/upgrade-11-recipe.py')
+              out.write('../drawing-upgrade/apply_12.py','DS-Drawing-Compare-0.13/upgrade-12-recipe.py')
+              out.write('../drawing-upgrade/apply_13.py','DS-Drawing-Compare-0.13/upgrade-13-recipe.py')
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw 'Source packaging failed' }
           Copy-Item ../.github/workflows/ds-drawing-compare-windows.yml portable/build-recipe.yml
@@ -156,7 +159,7 @@ jobs:
           & portable/ds-engine.exe request.json response.json cache-smoke
           if ($LASTEXITCODE -ne 0) { throw 'Sidecar failed' }
           $response = Get-Content response.json -Raw | ConvertFrom-Json
-          if (-not $response.ok -or $response.data.version -ne '0.12.0') { throw 'Invalid sidecar response' }
+          if (-not $response.ok -or $response.data.version -ne '0.13.0') { throw 'Invalid sidecar response' }
           $request = @{ op='compare'; docs=@(@{path=(Resolve-Path przyklady/wektor_A.pdf).Path;page=0},@{path=(Resolve-Path przyklady/wektor_B.pdf).Path;page=0}); settings=@{dpi=100} }
           $request | ConvertTo-Json -Depth 10 | Set-Content request.json -Encoding utf8NoBOM
           & portable/ds-engine.exe request.json response.json cache-smoke
@@ -165,6 +168,6 @@ jobs:
           if (-not $response.ok -or -not ($response.data.results | Where-Object {$_.unit -eq 'obiekty'})) { throw 'Frozen comparison failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: DS-Drawing-Compare-0.12-beta-Windows-x64-portable
+          name: DS-Drawing-Compare-0.13-beta-Windows-x64-portable
           path: DS-Drawing-Compare-0.4/portable/
           if-no-files-found: error
