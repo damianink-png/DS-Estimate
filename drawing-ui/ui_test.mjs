@@ -62,8 +62,11 @@ try{
   await mode('Lupa');
   const box=await page.locator('.compare-pane svg').first().boundingBox();
   await page.mouse.move(box.x+box.width*.52,box.y+box.height*.52);
-  await page.locator('.compare-pane clipPath circle').waitFor();
+  await page.locator('.compare-pane clipPath circle').waitFor({state:'attached'});
+  await page.locator('.compare-pane circle[stroke="#2588f2"]').waitFor({state:'visible'});
   await page.getByRole('slider',{name:'Powiększenie lupy'}).fill('3');
+  await page.mouse.move(box.x+box.width*.52,box.y+box.height*.52);
+  if(await page.locator('.compare-pane image[transform*="scale(3)"]').count()!==1)throw Error('Loupe scale not applied');
   await page.screenshot({path:output+'/08-lupa.png'});
   await mode('Suwak');
   await page.getByLabel('Kierunek suwaka').selectOption('horizontal');
