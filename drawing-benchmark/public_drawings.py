@@ -84,25 +84,7 @@ try:
     def normalized(mapping):
         result={}
         for key,paths in mapping.items():
-            p=Path(key);stem=re.sub(r'_(?:v\d+(?:\.\d+)+|x\d+)
-    if not keys:append(repo,'release candidates','UNAVAILABLE',reason='No unique identical basenames between releases')
-    for key in keys:
-        try:
-            p,u,ha=fetch(repo,old,a[key][0]);q,v,hb=fetch(repo,new,b[key][0])
-            d=process({'op':'compare','docs':[{'path':str(x),'page':0} for x in (p,q)],'settings':{'dpi':100}},WORK/'cache')
-            same=ha==hb;status=('PASS' if all(x['added']+x['removed']==0 for x in d['results']) else 'FAIL') if same else 'REVIEW'
-            append(u,'public release pair',status,new_source=v,sha256=ha,new_sha256=hb,results=[{'name':x['name'],'added':x['added'],'removed':x['removed'],'method':x['method']} for x in d['results']],note=d['note'])
-        except Exception as e:append(key,'public release pair','ERROR',error=str(e))
-except Exception as e:append('VoronDesign/Voron-0','release candidates','UNAVAILABLE',reason=str(e))
-
-summary={s:sum(r['status']==s for r in rows) for s in sorted({r['status'] for r in rows})}
-(OUT/'public-test.json').write_text(json.dumps({'summary':summary,'method':'Pinned public drawings; controlled raster mutations; release basename candidates require human review. Full bridge tests compare original file to itself. No public source files included.','rows':rows},ensure_ascii=False,indent=2),encoding='utf-8')
-with (OUT/'public-test.csv').open('w',encoding='utf-8-sig',newline='') as f:
-    fields=sorted({k for r in rows for k in r});w=csv.DictWriter(f,fieldnames=fields);w.writeheader()
-    for r in rows:w.writerow({k:json.dumps(v,ensure_ascii=False) if isinstance(v,(dict,list)) else v for k,v in r.items()})
-print('PUBLIC SUMMARY',json.dumps(summary),flush=True)
-if summary.get('FAIL',0) or not summary.get('PASS',0):raise RuntimeError('One or more controlled public drawing tests failed.')
-,'',p.stem)
+            p=Path(key);stem=re.sub(r'_(?:v\d+(?:\.\d+)+|x\d+)\Z','',p.stem)
             result.setdefault(stem+p.suffix,[]).extend(paths)
         return result
     a,b=normalized(a0),normalized(b0);keys=[k for k in sorted(a.keys()&b.keys()) if len(a[k])==len(b[k])==1][:12]
