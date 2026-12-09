@@ -63,3 +63,17 @@ p.write_text(s+"""
 - Pomocnicze prostowanie obrazów skanów (PNG/JPG/TIFF), dominujące linie, kąt względny 0,15–5°, brak automatycznego zatwierdzania; pełny wynik zachowano.
 - Porównanie masek dużych arkuszy z tolerancją >1 px w kafelkach z halo, bez dwóch pełnych map float. Równoważna morfologia do oceny dopasowania w tolerancji 2 px. Nadal potrzebne pełne obrazy i mapy grupowania zmian; nie jest to pełne renderowanie kafelkowe ani GPU.
 """,encoding='utf-8')
+
+replace('bridge.py',"deskew=bool(s.get('deskew',False)))","deskew=bool(s.get('deskew',False)),despeckle=bool(s.get('despeckle',False)))")
+replace('bridge.py',"    layers=S10.layer_specs(res,raster,pairs)","""    if s['despeckle']:
+        if pairs or any(ignores) or max(max(im.shape) for im in imgs)>4000:note+=' Oczyszczanie pominięto: pary/maski lub limit 4000 px.'
+        elif any(d.kind=='image' for d in docs):
+            try:
+                dr,dnote=S15.despeckle_result(a,b,s['tolerance'],s['noise'])
+                if dr is not None:res.append(dr)
+                note+=' '+dnote
+            except Exception as e:note+=' Oczyszczanie niedostępne: '+str(e)
+        else:note+=' Oczyszczanie pomocnicze dostępne dla obrazów skanów.'
+    layers=S10.layer_specs(res,raster,pairs)""")
+replace('src/App.svelte','deskew:false','deskew:false,despeckle:false')
+replace('src/App.svelte',"['deskew','Pomocnicze prostowanie skanu','Dodatkowy wynik dla obrazów przy dominującym kącie 0,15–5°. Nie zastępuje pełnego wyniku.']","['deskew','Pomocnicze prostowanie skanu','Dodatkowy wynik dla obrazów przy dominującym kącie 0,15–5°. Nie zastępuje pełnego wyniku.'],['despeckle','Pomocnicze oczyszczanie skanu','Usuwa izolowane komponenty 1–2 px tylko w dodatkowym wyniku. Może ukryć drobne oznaczenia.']")
