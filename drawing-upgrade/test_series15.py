@@ -90,3 +90,11 @@ def test_revision_series_and_manifest_preserved(tmp_path):
     assert all(r['status']=='Wykryto różnice' for r in z['rows'])
     assert (cache/'manifest.json').read_text()=='preserve'
     assert all((Path(z['path'])/f).exists() for f in ('rewizje.csv','rewizje.xlsx','rewizje.json','raport.html'))
+
+
+def test_short_unmatched_segment_is_not_silently_removed():
+    a=[np.array([[10.,10.],[10.05,10.]])]
+    b=[np.array([[20.,20.],[30.,20.]])]
+    for curves in (False,True):
+        r,c=M.compare_segments(a,b,np.full((50,50,3),255,np.uint8),.2,curves)
+        assert r.removed==1 and r.added==1 and c==0
