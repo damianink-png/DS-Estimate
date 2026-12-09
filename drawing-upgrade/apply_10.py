@@ -85,6 +85,7 @@ replace('src/App.svelte',"function invalidate(){results=[];resultImage=null;","f
 replace('src/App.svelte',"function clearAreas(){anchors=[[],[]];pointMode=false;pairs=[];","function clearAreas(){anchors=[[],[]];pointMode=false;pageSuggestions=null;pairs=[];")
 replace('src/App.svelte',"onMount(()=>{let stop;let disposed=false;","onMount(()=>{let stop;let disposed=false;invoke('startup_files').then(p=>{if(p?.length&&!disposed)drop(p)}).catch(()=>{});")
 replace('src/App.svelte',"results=d.results;resultNote=d.note;","results=d.results;resultNote=d.note;annotations=d.annotations||[];")
+replace('src/App.svelte',"await showResult(0);tab='Wyniki';","const first=d.results.findIndex(r=>r.unit==='piksele'&&r.changes.length);const local=d.results.findIndex(r=>r.unit==='piksele'&&r.name.startsWith('Rzut '));await showResult(first>=0?first:local>=0?local:0);tab='Wyniki';")
 replace('src/App.svelte',"async function showResult(i){resultIndex=i;focus=null;focusKey++;resultImage=null;","async function showResult(i){resultIndex=i;focus=null;focusKey++;resultImage=null;layers=null;viewMode='Różnice';")
 replace('src/App.svelte',"  async function selectResult(i){",'''  async function selectMode(m){
     if(m==='Różnice'){viewMode=m;return;}
