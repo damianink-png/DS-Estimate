@@ -1,0 +1,159 @@
+"""Local session helpers, alignment proofs and independent comparison layers.
+SPDX-License-Identifier: AGPL-3.0-only
+"""
+from pathlib import Path
+import hashlib,json,os,tempfile,math,re
+import cv2,numpy as np
+from PIL import Image
+import engine as E
+
+def fingerprint(path):
+    p=Path(path).resolve()
+    with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+
+def cached_render(spec,dpi,cache):
+    path=Path(spec['path']).resolve();page=int(spec.get('page',0));digest=fingerprint(path)
+    key=hashlib.sha256(f'{digest}|{path.suffix.lower()}|{page}|{dpi}|renderer-1'.encode()).hexdigest()
+    root=Path(cache)/'render-cache';root.mkdir(parents=True,exist_ok=True)
+    file=root/(key+'.png');meta=root/(key+'.json')
+    try:
+        info=json.loads(meta.read_text(encoding='utf-8'))
+        with Image.open(file) as im:arr=np.asarray(im.convert('L')).copy()
+        if info['shape']!=list(arr.shape):raise ValueError('bad cache')
+        os.utime(file,None);os.utime(meta,None)
+        return E.Document(path,info['pages'],info['kind']),arr
+    except (OSError,ValueError,KeyError):pass
+    d=E.open_document(path)
+    if not 0<=page<len(d.pages):raise ValueError('Nieprawidłowa strona / układ.')
+    im=d.render(page,dpi)
+    if fingerprint(path)!=digest:raise ValueError('Plik zmienił się podczas odczytu. Wczytaj ponownie.')
+    temp=root/(key+'.tmp')
+    Image.fromarray(im).save(temp,format='PNG');os.replace(temp,file)
+    meta.write_text(json.dumps(dict(pages=d.pages,kind=d.kind,shape=list(im.shape)),ensure_ascii=False),encoding='utf-8')
+    # Session-only disk cache, capped at 256 MiB or 32 pages.
+    files=sorted(root.glob('*.png'),key=lambda f:f.stat().st_mtime,reverse=True);total=0
+    for i,p in enumerate(files):
+        total+=p.stat().st_size
+        if i>=32 or total>256*1024**2:
+            p.unlink(missing_ok=True);p.with_suffix('.json').unlink(missing_ok=True)
+    return d,im
+
+def exact_translation(a,b):
+    """Prove exact identity of grayscale ink bounding boxes. No tolerance/scale.
+    Safe fast path only if complete content matches; any change -> normal algorithm.
+    """
+    if a.shape==b.shape and np.array_equal(a,b):return E.shift(0,0),1.,'szybki test identyczności pikseli'
+    # Include antialiasing and faint non-white pixels, not just thresholded contours.
+    def crop(im):
+        m=(im!=255).astype(np.uint8);pts=cv2.findNonZero(m)
+        if pts is None:return None,None
+        x,y,w,h=cv2.boundingRect(pts);return (x,y),im[y:y+h,x:x+w]
+    pa,A=crop(a);pb,B=crop(b)
+    if A is not None and B is not None and A.shape==B.shape and np.array_equal(A,B):
+        return E.shift(pa[0]-pb[0],pa[1]-pb[1]),1.,'potwierdzone dokładne przesunięcie'
+    return None
+
+def layer_specs(res,rasters,pairs):
+    by_name={r.name:(i,r) for i,r in enumerate(rasters)}
+    specs=[]
+    for r in res:
+        name=r.name
+        for prefix in ('Wektor – ','OCR – ','Filtry PDF – ','Filtr skanu – '):
+            if name.startswith(prefix):name=name[len(prefix):];break
+        match=by_name.get(name)
+        if not match:specs.append(None);continue
+        i,rr=match
+        if rr.image.shape[:2]!=r.image.shape[:2]:specs.append(None);continue
+        specs.append(dict(crop=list(pairs[i-1]) if i else None,region=i,
+                          matrices=[rr.transform_a.tolist(),rr.transform_b.tolist()],
+                          shape=list(rr.image.shape[:2])))
+    return specs
+
+def aligned_layers(data,i,cache):
+    r=data['results'][i];layer=r.get('layer')
+    if not layer:raise ValueError('Brak wspólnego układu obrazu dla tego wyniku. Wybierz wynik rastrowy.')
+    meta=data['meta'];imgs=[]
+    for j,d in enumerate(meta['docs']):
+        if fingerprint(d['path'])!=meta['fingerprints'][j]:raise ValueError('Źródło zmieniło się od analizy. Porównaj ponownie.')
+        _,im=cached_render(d,meta['settings']['dpi'],cache)
+        if layer['crop']:
+            x,y,u,v=layer['crop'][j];im=im[y:v,x:u].copy()
+        else:
+            im=im.copy()
+            for x,y,u,v in meta['ignores'][j]+[p[j] for p in meta['pairs']]:
+                im[y:v,x:u]=255
+        M=np.asarray(layer['matrices'][j],float);imgs.append(E.warp(im,M,tuple(layer['shape'])))
+    return imgs
+
+def save_session(req,cache):
+    folder=Path(req['folder']).resolve()
+    if not folder.is_dir():raise ValueError('Nieprawidłowy folder.')
+    spec=req['spec']; docs=spec.get('docs',[])
+    if len(docs)!=2:raise ValueError('Wczytaj dwa rysunki.')
+    state={'schema':1,'spec':spec,'fingerprints':[fingerprint(d['path']) for d in docs]}
+    base=folder/'DS-sesja.json';n=1
+    while base.exists():base=folder/f'DS-sesja-{n}.json';n+=1
+    with base.open('x',encoding='utf-8') as f:json.dump(state,f,ensure_ascii=False,indent=2,allow_nan=False)
+    return {'path':str(base)}
+
+def load_session(req,cache):
+    p=Path(req['path'])
+    if p.stat().st_size>1024*1024:raise ValueError('Zbyt duży plik sesji.')
+    data=json.loads(p.read_text(encoding='utf-8'))
+    spec=data['spec'];docs=spec['docs']
+    if data['schema']!=1 or len(docs)!=2 or len(data['fingerprints'])!=2:raise ValueError('Nieznany format sesji.')
+    for d,sha in zip(docs,data['fingerprints']):
+        if fingerprint(d['path'])!=sha:raise ValueError('Pliki zmieniły się od zapisania sesji; wczytaj ręcznie.')
+    return {'spec':spec}
+
+def page_proposals(paths,cache):
+    """Reciprocal unique match, exact embedded-text or exact thumbnail first.
+    Ambiguous, added and removed pages remain explicit. No auto-accept."""
+    docs=[E.open_document(p) for p in paths]
+    if any(len(d.pages)>60 for d in docs):raise ValueError('Limit: 60 stron na dokument.')
+    def signatures(d):
+        out=[]
+        for i in range(len(d.pages)):
+            _,im=cached_render(dict(path=str(d.path),page=i),72,cache)
+            x,y,w,h=E.bbox(im);a=im[y:y+h,x:x+w]
+            small=cv2.resize(a,(64,64),interpolation=cv2.INTER_AREA)
+            desc=(small<230).astype(np.uint8)
+            text=''
+            if d.kind=='pdf':
+                import pymupdf
+                with pymupdf.open(d.path) as pdf:
+                    text=' '.join(pdf[i].get_text().casefold().split())
+            out.append((desc,text))
+        return out
+    a,b=map(signatures,docs)
+    def score(x,y):
+        A,t=x;B,u=y
+        if t and t==u:return 1.
+        return 2*float((A&B).sum())/max(1,int(A.sum()+B.sum()))
+    scores=np.array([[score(x,y) for y in b] for x in a]);pairs=[]
+    for i,row in enumerate(scores):
+        if not len(row):continue
+        j=int(row.argmax());q=float(row[j])
+        other=max(max(np.delete(row,j),default=0),max(np.delete(scores[:,j],i),default=0))
+        if q>=.83 and q-other>=.10 and i==int(scores[:,j].argmax()):
+            pairs.append({'a':i,'b':j,'quality':q})
+    return dict(pairs=pairs,unmatchedA=[i for i in range(len(a)) if i not in {p['a'] for p in pairs}],unmatchedB=[i for i in range(len(b)) if i not in {p['b'] for p in pairs}])
+
+def pdf_annotations(docs,pages):
+    """Advisory text-only metadata. Do not equate to graphical symbol recognition."""
+    import pymupdf
+    fields=[]
+    rx={
+      'Numer rysunku':r'(?:NR\s+RYSUNKU|DRAWING\s+(?:NO\.?|NUMBER)|ZEICHNUNGSNR\.?)\s*[:#]?\s*([A-Z0-9][A-Z0-9./_-]{2,})',
+      'Materiał':r'(?:MATERIAŁ|MATERIAL|WERKSTOFF)\s*[:#]?\s*([A-Z0-9][A-Z0-9.+/_ -]{1,28})',
+      'Rewizja':r'(?:REWIZJA|REVISION|REV\.|INDEX)\s*[:#]?\s*([A-Z0-9][A-Z0-9._-]{0,7})',
+      'Skala':r'(?:SKALA|SCALE|MASSSTAB)\s*[:#]?\s*(\d+\s*:\s*\d+)'}
+    for d,i in zip(docs,pages):
+        with pymupdf.open(d.path) as pdf:
+            text=pdf[i].get_text()
+            info={}
+            for name,pattern in rx.items():
+                m=re.search(pattern,text,re.I)
+                if m:info[name]=m.group(1).strip()
+            fields.append(info)
+    return [{'field':k,'old':fields[0].get(k,''),'new':fields[1].get(k,'')} for k in sorted(fields[0].keys()|fields[1].keys()) if fields[0].get(k)!=fields[1].get(k)]
