@@ -110,3 +110,36 @@ def revision_series(req,cache):
     esc=lambda t:html.escape(str(t))
     (out/'raport.html').write_text('<!doctype html><meta charset="utf-8"><h1>Historia rewizji</h1><p>Porównano strony w ich kolejności. Brak wykrytych różnic nie oznacza zatwierdzenia dokumentacji.</p><table border="1"><tr>'+''.join('<th>'+esc(k)+'</th>' for k in fields)+'</tr>'+''.join('<tr>'+''.join('<td>'+esc(r[k])+'</td>' for k in fields)+'</tr>' for r in rows)+'</table>',encoding='utf-8')
     return {'path':str(out),'rows':rows}
+
+
+def bezier_points(a,b,c,d):
+    """Adaptive flattening in pixel coordinates, maximum chord deviation bound 0.05 px."""
+    out=[a]
+    def visit(a,b,c,d,depth):
+        e=d-a;length=float(np.linalg.norm(e))
+        if length>1e-12:
+            n=np.array([-e[1],e[0]])/length
+            flat=max(abs((b-a)@n),abs((c-a)@n))
+            projections=[(b-a)@e/(length**2),(c-a)@e/(length**2)]
+            good=flat<=.05 and 0<=min(projections) and max(projections)<=1
+        else:good=max(np.linalg.norm(b-a),np.linalg.norm(c-a))<=.05
+        if good:out.append(d);return
+        if depth>=15:raise ValueError('Limit dokładności aproksymacji krzywej PDF.')
+        ab=(a+b)/2;bc=(b+c)/2;cd=(c+d)/2;abc=(ab+bc)/2;bcd=(bc+cd)/2;mid=(abc+bcd)/2
+        visit(a,ab,abc,mid,depth+1);visit(mid,bcd,cd,d,depth+1)
+    visit(a,b,c,d,0)
+    return np.asarray(out)
+
+def despeckle(im):
+    """Optional removal of isolated 1–2 pixel ink components, not larger features."""
+    mask=E.ink(im);n,labels,st,_=cv2.connectedComponentsWithStats(mask,8)
+    tiny=st[:,4]<=2;tiny[0]=False
+    remove=tiny[labels];out=im.copy();out[remove]=255
+    return out,int(remove.sum())
+
+def despeckle_result(a,b,tolerance,noise):
+    aa,na=despeckle(a);bb,nb=despeckle(b)
+    if not (na or nb):return None,'Oczyszczanie: brak izolowanych drobin.'
+    r=E.compare(aa,bb,name='Skan – oczyszczanie pomocnicze',auto=True,tolerance=tolerance,min_pixels=noise)
+    r.method+=f' • usunięto drobiny A/B {na}/{nb} px; możliwa utrata drobnych oznaczeń. Sprawdź pełny wynik.'
+    return r,r.method
