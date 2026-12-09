@@ -93,3 +93,11 @@ def test_title_metadata(tmp_path):
             pg=d.new_page(width=200,height=200);pg.insert_text((20,30),'MATERIAL: '+mat);pg.draw_rect(p.Rect(20,50,130,100));d.save(path)
     d=process({'op':'compare','docs':[{'path':str(x)} for x in paths]},tmp_path)
     assert {'field':'Materiał','old':'S355J2','new':'S690QL'} in d['annotations']
+
+
+def test_legacy_cad_layout_order(tmp_path,monkeypatch):
+    class OldCad:
+        def layout_names(self):return ['Layout1','Layout2','Model']
+        def layout(self,name):return [1,2] if name=='Model' else []
+    monkeypatch.setattr(E,'read_cad',lambda p:OldCad())
+    assert E.open_document(tmp_path/'legacy.dxf').pages==['Model','Layout1','Layout2']
