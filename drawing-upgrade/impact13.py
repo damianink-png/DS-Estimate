@@ -59,25 +59,39 @@ def impact_report(out,data):
 
 
 def refine_integer_shift(a,b,M,quality):
-    """Check a nearby integer shift at original resolution, never widen tolerance.
-    Compare complete grayscale images on one common, unclipped canvas.
+    """Refine a near pure translation on complete full-resolution grayscale content.
+    Integer candidates use exact overlap and account for all pixels outside overlap.
+    Never change scale or rotation; leave identity decisions alone.
     """
     import cv2,numpy as np
-    if quality<.8 or not np.isfinite(M).all() or not np.allclose(M[:,:2],np.eye(2),atol=1e-8,rtol=0):return M,False
-    delta=M[:,2];rounded=np.rint(delta)
-    offset=float(np.max(np.abs(delta-rounded)))
-    if offset<1e-8 or offset>.5:return M,False
-    lo=np.minimum([0,0],np.floor(np.minimum(delta,rounded))).astype(int)-1
-    hi=np.maximum([a.shape[1],a.shape[0]],np.ceil(np.maximum(delta,rounded)).astype(int)+[b.shape[1],b.shape[0]])+1
-    w,h=map(int,hi-lo)
-    if w*h>12_000_000:return M,False
-    A=np.full((h,w),255,np.uint8);x,y=map(int,-lo);A[y:y+a.shape[0],x:x+a.shape[1]]=a
-    def loss(d):
-        t=np.array([[1.,0.,d[0]-lo[0]],[0.,1.,d[1]-lo[1]]])
-        B=cv2.warpAffine(b,t,(w,h),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT,borderValue=255)
-        return cv2.norm(A,B,cv2.NORM_L1)
-    old=loss(delta);new=loss(rounded)
-    if new+1<old*.98:
-        result=M.copy();result[:,2]=rounded
+    if quality<.35 or not np.isfinite(M).all() or not np.allclose(M[:,:2],np.eye(2),atol=1e-8,rtol=0):return M,False
+    delta=M[:,2];center=np.rint(delta).astype(int)
+    if np.max(np.abs(delta))<.75:return M,False
+    if max(a.size,b.size)>12_000_000:return M,False
+    A=255-a;B=255-b;ha,wa=A.shape;hb,wb=B.shape
+    total=float(cv2.sumElems(A)[0]+cv2.sumElems(B)[0])
+    def integer_loss(dx,dy):
+        x=max(0,dx);y=max(0,dy);u=min(wa,wb+dx);v=min(ha,hb+dy)
+        if u<=x or v<=y:return total
+        aa=A[y:v,x:u];bb=B[y-dy:v-dy,x-dx:u-dx]
+        return total-cv2.sumElems(aa)[0]-cv2.sumElems(bb)[0]+cv2.norm(aa,bb,cv2.NORM_L1)
+    # Search around the downsampled estimate, not just its rounded value.
+    candidates=[(integer_loss(int(center[0]+x),int(center[1]+y)),x*x+y*y,int(center[0]+x),int(center[1]+y)) for y in range(-2,3) for x in range(-2,3)]
+    new,_,dx,dy=min(candidates)
+    if np.array_equal(delta,[dx,dy]):return M,False
+    if np.array_equal(delta,np.rint(delta)):
+        old=integer_loss(*map(int,delta))
+    else:
+        lo=np.minimum([0,0],np.floor(delta)).astype(int)-1
+        hi=np.maximum([wa,ha],np.ceil(delta).astype(int)+[wb,hb])+1
+        w,h=map(int,hi-lo)
+        if w*h>14_000_000:return M,False
+        canvas=np.zeros((h,w),np.uint8);x,y=map(int,-lo);canvas[y:y+ha,x:x+wa]=A
+        t=np.array([[1.,0.,delta[0]-lo[0]],[0.,1.,delta[1]-lo[1]]])
+        warped=cv2.warpAffine(B,t,(w,h),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT,borderValue=0)
+        old=cv2.norm(canvas,warped,cv2.NORM_L1)
+    # Use a strict improvement, even when a small residual is hidden by a real edit.
+    if new+max(1.,total*.00001)<old:
+        result=M.copy();result[:,2]=[dx,dy]
         return result,True
     return M,False
