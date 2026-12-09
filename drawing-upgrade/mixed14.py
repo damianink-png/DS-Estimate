@@ -54,6 +54,9 @@ def uncovered(A,B,tol,shape,curves=False):
                     z=np.asarray([z[0]+delta*l,z[0]+delta*r])
             t=sorted(z@u);lo=max(0.,float(t[0]));hi=min(length,float(t[1]))
             if hi>lo:intervals.append((lo,hi))
+        # Position tolerance must not silently erase a completely unmatched short segment.
+        if not intervals:
+            result.append(s.copy());continue
         last=0.
         for lo,hi in sorted(intervals):
             if lo>last:
