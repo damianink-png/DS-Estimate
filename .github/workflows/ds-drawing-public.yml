@@ -51,7 +51,7 @@ jobs:
         run: |
           cd DS-Drawing-Compare-0.4
           sed 's/DS 0.9/DS 0.13/g' ../drawing-benchmark/benchmark.py > benchmark13.py
-          PYTHONPATH=. python benchmark10.py --upstream ../upstream-zgmax/programm --out ../benchmark-13
+          PYTHONPATH=. python benchmark13.py --upstream ../upstream-zgmax/programm --out ../benchmark-13
       - uses: actions/upload-artifact@v4
         if: always()
         with:
