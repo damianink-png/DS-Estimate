@@ -86,5 +86,14 @@ try{
   await page.getByRole('button',{name:'↻ 0°',exact:true}).click();
   await page.locator('.sheet-transform[transform*="rotate(90)"]').first().waitFor();
   await page.screenshot({path:output+'/10-nawigacja-obrot.png'});
-  console.log('PASS: nine interactive modes, direct wipe, horizontal wipe, loupe, colored layers, navigation, rotation, minimap and clouds');
+  await page.getByLabel('Status zmiany',{exact:true}).selectOption('irrelevant');
+  const comment=page.locator('.comment-edit textarea');
+  await comment.fill('Zmiana sprawdzona – test UI');
+  await page.getByLabel('Status zmiany',{exact:true}).selectOption('checked');
+  if(await comment.inputValue()!=='Zmiana sprawdzona – test UI')throw Error('Review comment lost');
+  await page.getByLabel('Proces produkcyjny',{exact:true}).selectOption('Obróbka cieplna');
+  await page.getByLabel('Proces produkcyjny',{exact:true}).selectOption('Wszystkie');
+  if(await page.getByLabel('Status zmiany',{exact:true}).inputValue()!=='checked')throw Error('Review status lost after process filter');
+  await page.screenshot({path:output+'/11-weryfikacja.png'});
+  console.log('PASS: nine interactive modes, direct wipe, horizontal wipe, loupe, colored layers, navigation, rotation, minimap, clouds, review status and process filtering');
 }finally{await browser.close();}
