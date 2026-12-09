@@ -45,12 +45,25 @@ def exact_translation(a,b):
     if a.shape==b.shape and np.array_equal(a,b):return E.shift(0,0),1.,'szybki test identyczności pikseli'
     # Include antialiasing and faint non-white pixels, not just thresholded contours.
     def crop(im):
-        m=(im!=255).astype(np.uint8);pts=cv2.findNonZero(m)
-        if pts is None:return None,None
-        x,y,w,h=cv2.boundingRect(pts);return (x,y),im[y:y+h,x:x+w]
+        m=(im!=255).astype(np.uint8)
+        x,y,w,h=cv2.boundingRect(m)
+        if not w or not h:return None,None
+        return (x,y),im[y:y+h,x:x+w]
     pa,A=crop(a);pb,B=crop(b)
     if A is not None and B is not None and A.shape==B.shape and np.array_equal(A,B):
         return E.shift(pa[0]-pb[0],pa[1]-pb[1]),1.,'potwierdzone dokładne przesunięcie'
+    # Exact quarter-turn proof on cropped content. Only use if every pixel matches;
+    # reconstruct the full B -> A affine matrix, including the original crop origins.
+    if A is not None and B is not None:
+        h,w=B.shape
+        matrices=(None,np.array([[0.,1.,0.],[-1.,0.,w-1.]]),
+                  np.array([[-1.,0.,w-1.],[0.,-1.,h-1.]]),
+                  np.array([[0.,-1.,h-1.],[1.,0.,0.]]))
+        for k in (1,2,3):
+            shape=(w,h) if k%2 else (h,w)
+            if A.shape!=shape or not np.array_equal(A,np.rot90(B,k)):continue
+            M=matrices[k].copy();M[:,2]+=np.asarray(pa)-M[:,:2]@np.asarray(pb)
+            return M,1.,f'potwierdzony dokładny obrót {k*90}°'
     return None
 
 def layer_specs(res,rasters,pairs):
