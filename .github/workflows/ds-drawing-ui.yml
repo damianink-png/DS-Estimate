@@ -1,7 +1,7 @@
 name: DS Drawing Compare - UI verification and screenshots
 on:
   push:
-    branches: [ds-drawing-compare-v0.11]
+    branches: [ds-drawing-compare-v0.12]
     paths:
       - 'drawing-ui/**'
       - 'drawing-upgrade/**'
@@ -27,12 +27,13 @@ jobs:
         run: |
           unzip -q DS_Drawing_Compare_0.4_Svelte_Tauri-3.zip
           cd DS-Drawing-Compare-0.4
-          cp ../drawing-upgrade/{advanced.py,test_advanced.py,refine.py,test_refine.py,session10.py,test_session10.py,advisory11.py,test_advisory11.py} .
-          cp ../drawing-upgrade/CompareModes.svelte src/
+          cp ../drawing-upgrade/{advanced.py,test_advanced.py,refine.py,test_refine.py,session10.py,test_session10.py,advisory11.py,test_advisory11.py,review12.py,test_review12.py} .
+          cp ../drawing-upgrade/{CompareModes.svelte,Detached.svelte} src/
           python ../drawing-upgrade/apply.py
           python ../drawing-upgrade/apply_09.py
           python ../drawing-upgrade/apply_10.py
           python ../drawing-upgrade/apply_11.py
+          python ../drawing-upgrade/apply_12.py
           python -m pip install -r requirements.txt
           npm install
           npm run check
@@ -60,7 +61,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DS-Drawing-Compare-0.11-real-Svelte-screenshots
+          name: DS-Drawing-Compare-0.12-real-Svelte-screenshots
           path: screenshots/
           if-no-files-found: warn
       - name: Publish screenshots on a dedicated branch
