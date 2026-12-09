@@ -63,3 +63,13 @@ def test_exact_quarter_turn_proof(k):
     assert q==1 and np.array_equal(a,E.warp(b,M,a.shape))
     b[25,25]=127
     assert S.exact_translation(a,b) is None
+
+
+def test_full_resolution_integer_refinement():
+    import engine as E
+    a=np.full((220,330),255,np.uint8);cv2.rectangle(a,(20,20),(310,190),0,1);cv2.line(a,(30,40),(250,160),0,1)
+    b=a.copy();cv2.circle(b,(270,50),10,0,2);b=E.warp(b,E.shift(18,7),a.shape)
+    M,ok=I.refine_integer_shift(a,b,E.shift(-17.7,-6.8),.95)
+    assert ok and np.array_equal(M,E.shift(-18,-7))
+    M2=E.shift(-18,-7,1.01)
+    assert not I.refine_integer_shift(a,b,M2,.99)[1]
