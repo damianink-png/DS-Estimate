@@ -65,7 +65,7 @@ def cad_items(doc,page):
                 else:add('c',pts,style=style)
             elif k in ('TEXT','MTEXT','ATTRIB','ATTDEF'):
                 txt=ent.plain_text() if hasattr(ent,'plain_text') else d.text
-                h=float(d.get('height',d.get('char_height',1.)))*scale
+                h=float(d.get('char_height',1.) if k=='MTEXT' else d.get('height',1.))*scale
                 if not txt.strip():continue
                 from ezdxf.math import Vec3
                 p=Vec3(d.insert);angle=math.radians(float(d.get('rotation',0.)));u=Vec3(math.cos(angle),math.sin(angle),0);v=Vec3(-math.sin(angle),math.cos(angle),0)
