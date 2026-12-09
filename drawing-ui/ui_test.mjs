@@ -33,7 +33,25 @@ try{
   await mode('Suwak');
   await page.getByRole('slider',{name:'Położenie suwaka'}).fill('63');
   if(await page.locator('.comparison-view clipPath rect').getAttribute('width')==='0')throw Error('Missing split clip');
+  const slider=page.getByRole('slider',{name:'Granica rewizji na arkuszu'});
+  const positions=await slider.evaluate(svg=>{
+    const vb=svg.viewBox.baseVal,m=svg.getScreenCTM();
+    const point=(ratio)=>{const p=new DOMPoint(vb.x+vb.width*ratio,vb.y+vb.height*.5).matrixTransform(m);return {x:p.x,y:p.y};};
+    return [point(.3),point(.74)];
+  });
+  await page.mouse.move(positions[0].x,positions[0].y);
+  await page.mouse.down();await page.mouse.move(positions[1].x,positions[1].y,{steps:10});await page.mouse.up();
+  const actual=Number(await slider.getAttribute('aria-valuenow'));
+  if(Math.abs(actual-74)>2)throw Error('Direct sheet wipe drag failed: '+actual);
+  await slider.focus();await page.keyboard.press('ArrowLeft');
+  if(Number(await slider.getAttribute('aria-valuenow'))>=actual)throw Error('Wipe keyboard failed');
   await page.screenshot({path:output+'/05-suwak.png'});
+  await page.getByRole('button',{name:/Maksymalizuj podgląd/}).click();
+  await page.locator('.results-workspace.expanded').waitFor();
+  if(await page.locator('.result-side').isVisible())throw Error('Sidebar not hidden');
+  await page.screenshot({path:output+'/06-maksymalizacja.png'});
+  await page.keyboard.press('Escape');
+  if(await page.locator('.results-workspace.expanded').count())throw Error('Escape did not restore preview');
   await mode('Migawka');
   const first=await page.locator('.comparison-view image').first().getAttribute('href');
   await page.waitForFunction(s=>document.querySelector('.comparison-view image')?.getAttribute('href')!==s,first,{timeout:5000});
