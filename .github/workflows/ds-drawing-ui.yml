@@ -1,0 +1,72 @@
+name: DS Drawing Compare - UI verification and screenshots
+on:
+  push:
+    branches: [ds-drawing-compare-v0.10]
+    paths:
+      - 'drawing-ui/**'
+      - 'drawing-upgrade/**'
+      - '.github/workflows/ds-drawing-ui.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare actual Svelte application and Python engine
+        run: |
+          unzip -q DS_Drawing_Compare_0.4_Svelte_Tauri-3.zip
+          cd DS-Drawing-Compare-0.4
+          cp ../drawing-upgrade/{advanced.py,test_advanced.py,refine.py,test_refine.py,session10.py,test_session10.py} .
+          cp ../drawing-upgrade/CompareModes.svelte src/
+          python ../drawing-upgrade/apply.py
+          python ../drawing-upgrade/apply_09.py
+          python ../drawing-upgrade/apply_10.py
+          python -m pip install -r requirements.txt
+          npm install
+          npm run check
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          cp ../drawing-ui/ui_server.py .
+          cp ../drawing-ui/ui_test.mjs .
+          cp ../drawing-ui/test-adapter.js src/
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('src/App.svelte')
+          s=p.read_text(encoding='utf-8')
+          for module in ('@tauri-apps/api/core','@tauri-apps/api/window','@tauri-apps/plugin-dialog'):
+              s=s.replace(module,'./test-adapter.js')
+          p.write_text(s,encoding='utf-8')
+          PY
+          npm run build
+      - name: Verify all display modes and capture running UI
+        run: |
+          cd DS-Drawing-Compare-0.4
+          python ui_server.py > /tmp/ds-ui.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:8765/api/startup >/dev/null; then break; fi; sleep 1; done
+          node ui_test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DS-Drawing-Compare-0.10-real-Svelte-screenshots
+          path: screenshots/
+          if-no-files-found: warn
+      - name: Publish screenshots on a dedicated branch
+        if: success()
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add screenshots/
+          git commit -m 'Actual Svelte UI screenshots with real Python engine [skip ci]'
+          git push origin HEAD:refs/heads/ds-ui-screenshots-${{ github.run_id }}
