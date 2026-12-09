@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  let { layers, mode='Obok siebie', blend=50, split=50, focus=null, focusKey=0, marks=[], showMarks=true }=$props();
+  let { layers, mode='Obok siebie', blend=50, split=50, onSplit=null, focus=null, focusKey=0, marks=[], showMarks=true }=$props();
   let W=$derived(layers?.width||1),H=$derived(layers?.height||1);
   let zoom=$state(1),cx=$state(0),cy=$state(0),drag=$state(null),newFrame=$state(false);
   let vb=$derived(cx-W/zoom/2+' '+(cy-H/zoom/2)+' '+W/zoom+' '+H/zoom);
@@ -13,24 +13,26 @@
   function pos(e){const m=e.currentTarget.getScreenCTM();if(!m)return [cx,cy];const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(m.inverse());return [p.x,p.y]}
   function changeZoom(f,p=[cx,cy]){const old=zoom;zoom=Math.max(1,Math.min(25,zoom*f));cx=p[0]-(p[0]-cx)*old/zoom;cy=p[1]-(p[1]-cy)*old/zoom;if(zoom===1)fit();}
   function wheel(e){e.preventDefault();changeZoom(e.deltaY<0?1.18:1/1.18,pos(e))}
-  function down(e){if(e.button!==0&&e.button!==1&&e.button!==2)return;const m=e.currentTarget.getScreenCTM();if(!m)return;drag={x:e.clientX,y:e.clientY,cx,cy,s:m.a};e.currentTarget.setPointerCapture(e.pointerId);e.preventDefault()}
-  function move(e){if(drag){cx=drag.cx-(e.clientX-drag.x)/drag.s;cy=drag.cy-(e.clientY-drag.y)/drag.s}}
+  function setSplit(e){onSplit?.(Math.round(Math.max(0,Math.min(100,pos(e)[0]/W*100))*10)/10)}
+  function down(e){if(e.button!==0&&e.button!==1&&e.button!==2)return;const m=e.currentTarget.getScreenCTM();if(!m)return;if(mode==='Suwak'&&e.button===0&&!e.shiftKey){drag={kind:'split'};setSplit(e)}else{drag={kind:'pan',x:e.clientX,y:e.clientY,cx,cy,s:m.a}}e.currentTarget.setPointerCapture(e.pointerId);e.preventDefault()}
+  function move(e){if(drag?.kind==='split'){setSplit(e)}else if(drag){cx=drag.cx-(e.clientX-drag.x)/drag.s;cy=drag.cy-(e.clientY-drag.y)/drag.s}}
   function up(){drag=null}
-  function key(e){if(e.key==='+'||e.key==='='){e.preventDefault();changeZoom(1.3)}else if(e.key==='-'){e.preventDefault();changeZoom(1/1.3)}else if(e.key==='0')fit();}
+  function key(e){if(mode==='Suwak'&&['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();onSplit?.(e.key==='Home'?0:e.key==='End'?100:Math.max(0,Math.min(100,split+(e.key==='ArrowRight'?1:-1)*(e.shiftKey?10:1))));return;}if(e.key==='+'||e.key==='='){e.preventDefault();changeZoom(1.3)}else if(e.key==='-'){e.preventDefault();changeZoom(1/1.3)}else if(e.key==='0')fit();}
   let panes=$derived(mode==='Obok siebie'?[{label:'A · Stara rewizja',src:layers.a},{label:'B · Nowa rewizja',src:layers.b}]:[{label:mode==='Migawka'?(newFrame?'B · Nowa rewizja':'A · Stara rewizja'):mode,src:mode==='Nowa rewizja'||(mode==='Migawka'&&newFrame)?layers.b:layers.a}]);
 </script>
 <div class="comparison-view" class:double={mode==='Obok siebie'}>
   {#each panes as p,i}
     <section class="compare-pane">
       <div class="compare-label">{p.label}</div>
-      <svg viewBox={vb} role="img" aria-label={p.label} tabindex="0" onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onwheel={wheel} onkeydown={key} oncontextmenu={e=>e.preventDefault()}>
+      <svg class:wipe={mode==='Suwak'} viewBox={vb} role={mode==='Suwak'?'slider':'application'} aria-valuemin={mode==='Suwak'?0:undefined} aria-valuemax={mode==='Suwak'?100:undefined} aria-valuenow={mode==='Suwak'?split:undefined} aria-label={mode==='Suwak'?'Granica rewizji na arkuszu':p.label} tabindex="0" onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onwheel={wheel} onkeydown={key} oncontextmenu={e=>e.preventDefault()}>
         <image href={p.src} x="0" y="0" width={W} height={H}/>
         {#if mode==='Nakładanie'}
           <image href={layers.b} x="0" y="0" width={W} height={H} opacity={blend/100}/>
         {:else if mode==='Suwak'}
           <defs><clipPath id={clipId}><rect x={W*split/100} y="0" width={W*(1-split/100)} height={H}/></clipPath></defs>
           <image href={layers.b} x="0" y="0" width={W} height={H} clip-path={'url(#'+clipId+')'}/>
-          <line x1={W*split/100} x2={W*split/100} y1="0" y2={H} stroke="#2588f2" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+          <line x1={W*split/100} x2={W*split/100} y1={Math.max(0,cy-H/zoom/2)} y2={Math.min(H,cy+H/zoom/2)} stroke="#2588f2" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+          <g transform={`translate(${W*split/100} ${Math.max(0,Math.min(H,cy))})`} pointer-events="none"><circle r={Math.max(1,W/zoom/65)} fill="#2588f2" stroke="white" vector-effect="non-scaling-stroke"/><path d={`M ${-W/zoom/95} 0 l ${W/zoom/190} ${-W/zoom/190} m ${-W/zoom/190} ${W/zoom/190} l ${W/zoom/190} ${W/zoom/190} M ${W/zoom/95} 0 l ${-W/zoom/190} ${-W/zoom/190} m ${W/zoom/190} ${W/zoom/190} l ${-W/zoom/190} ${W/zoom/190}`} stroke="white" stroke-width="1.5" fill="none" vector-effect="non-scaling-stroke"/></g>
         {/if}
         {#if showMarks}
           {#each marks as mark}
@@ -49,5 +51,6 @@
   .compare-label{color:var(--muted);background:var(--surface);padding:10px 14px;border-bottom:1px solid var(--line);font-size:12px}
   svg{display:block;width:100%;height:100%;flex:1;min-height:0;touch-action:none;user-select:none;cursor:grab}
   svg:active{cursor:grabbing}
+  svg.wipe{cursor:ew-resize} svg.wipe:active{cursor:ew-resize}
   .compare-zoom{z-index:2}
 </style>
