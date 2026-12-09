@@ -40,6 +40,10 @@ def pilot(path,url,digest):
     r,ms=compare(a,a.copy());report(url,'identical raster',r,ms,r.added+r.removed==0,sha256=digest)
     b=E.warp(a,E.shift(13,-9),a.shape)
     r,ms=compare(a,b);report(url,'exact translation',r,ms,r.added+r.removed==0,sha256=digest)
+    # Exact rotations are known ground truth, without interpolation.
+    for k in (1,2,3):
+        b=np.pad(np.rot90(a,k),((9,17),(13,4)),constant_values=255)
+        r,ms=compare(a,b);report(url,f'exact rotation {k*90}',r,ms,r.added+r.removed==0,sha256=digest)
     # Controlled addition in a provably blank area; original design is not redistributed.
     m=E.ink(a);dt=cv2.distanceTransform(1-m,cv2.DIST_L2,5)
     dt[:45]=0;dt[-45:]=0;dt[:,:45]=0;dt[:,-45:]=0
@@ -52,6 +56,14 @@ def pilot(path,url,digest):
         roi=[x-rad-5,y-rad-5,x+rad+6,y+rad+6]
         hit=any(min(c['x']+c['w'],roi[2])>max(c['x'],roi[0]) and min(c['y']+c['h'],roi[3])>max(c['y'],roi[1]) for c in r.changes)
         report(url,'controlled added circle',r,ms,hit and r.added>0 and r.removed==0,sha256=digest,roi=roi)
+        r,ms=compare(b,a,False)
+        report(url,'controlled removed circle',r,ms,r.removed>0 and r.added==0,sha256=digest,roi=roi)
+        # Multiple different translations, retaining the whole source image.
+        for dx,dy in ((-8,11),(18,7),(-15,-13)):
+            moved=E.warp(b,E.shift(dx,dy),b.shape)
+            r,ms=compare(a,moved)
+            # Known addition should remain and false removals should be zero.
+            report(url,f'added circle + translation {dx},{dy}',r,ms,r.added>0 and r.removed==0,sha256=digest,roi=roi)
     # Full application bridge on unmodified real PDF/DXF: raster + native vector.
     t=time.perf_counter()
     d=process({'op':'compare','docs':[{'path':str(path),'page':0}]*2,'settings':{'dpi':100,'auto':False}},WORK/'cache')
@@ -104,4 +116,4 @@ with (OUT/'public-test.csv').open('w',encoding='utf-8-sig',newline='') as f:
     fields=sorted({k for r in rows for k in r});w=csv.DictWriter(f,fieldnames=fields);w.writeheader()
     for r in rows:w.writerow({k:json.dumps(v,ensure_ascii=False) if isinstance(v,(dict,list)) else v for k,v in r.items()})
 print('PUBLIC SUMMARY',json.dumps(summary),flush=True)
-if summary.get('FAIL',0) or not summary.get('PASS',0):raise RuntimeError('One or more controlled public drawing tests failed.')
+if summary.get('FAIL',0) or summary.get('ERROR',0) or not summary.get('PASS',0):raise RuntimeError('One or more controlled public drawing tests failed.')
