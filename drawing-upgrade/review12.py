@@ -61,3 +61,41 @@ def review_report(out,data,cache,reviewed,comments):
         pg.insert_text((24,582),f'Wynik {i+1}/{len(data["results"])} | komentarze dostępne w adnotacjach i CSV.',fontname='DSFont',fontsize=9)
     if not len(pdf):pdf.new_page()
     pdf.save(out/'raport_zmian.pdf',deflate=True);pdf.close()
+
+
+def circle_data(doc,page):
+    """Native planar CAD circles in WCS; no guesses about feature type."""
+    from ezdxf import disassemble,units
+    drawing=E.read_cad(doc.path);unit=int(drawing.units)
+    if unit not in range(1,21):return None
+    scale=units.conversion_factor(unit,4);out=[]
+    for ent in disassemble.recursive_decompose(drawing.layout(doc.pages[page])):
+        if ent.dxftype()!='CIRCLE':continue
+        n=ent.dxf.extrusion
+        if abs(n.x)>1e-8 or abs(n.y)>1e-8 or abs(abs(n.z)-1)>1e-8:continue
+        c=ent.ocs().to_wcs(ent.dxf.center)
+        p=np.array([c.x,c.y,c.z],float)*scale;r=float(ent.dxf.radius)*scale
+        if r>0 and np.isfinite(p).all() and math.isfinite(r):out.append((p,2*r,str(ent.dxf.layer)))
+        if len(out)>1500:return None
+    return out
+
+def circle_changes(docs,pages,tol):
+    a,b=[circle_data(d,p) for d,p in zip(docs,pages)]
+    if a is None or b is None:return [],'Okręgi CAD: nieznane jednostki lub limit liczby okręgów; nie oceniono.'
+    if not a or not b:return [],''
+    p=np.asarray([v[0] for v in a]);q=np.asarray([v[0] for v in b])
+    d=np.sqrt(np.sum((p[:,None,:]-q[None,:,:])**2,axis=2))
+    diam=np.abs(np.asarray([v[1] for v in a])[:,None]-np.asarray([v[1] for v in b])[None,:])
+    layer=np.equal(np.asarray([v[2] for v in a])[:,None],np.asarray([v[2] for v in b])[None,:])
+    unchanged=(d<=tol)&(diam<=tol)&layer
+    # All coincident equal circles, including duplicated ones, are excluded from matching.
+    available=(~unchanged.any(1))[:,None]&(~unchanged.any(0))[None,:]&layer
+    pairs=(d<=tol)&(diam>tol)&available
+    out=[]
+    for i,j in zip(*np.nonzero(pairs)):
+        if pairs[i].sum()!=1 or pairs[:,j].sum()!=1:continue
+        # Reject unmatched concentric alternatives, not only alternate diameter changes.
+        x,old,_=a[i];_,new,_=b[j]
+        loc=f'X {x[0]:.4g}, Y {x[1]:.4g}, Z {x[2]:.4g}'
+        out.append(dict(field='Okrąg CAD – możliwa zmiana średnicy • '+loc,old=f'Ø{old:.8g} mm',new=f'Ø{new:.8g} mm (Δ {new-old:+.8g} mm)'))
+    return out,('Okręgi CAD: zgodny środek WCS, jednoznaczne dopasowanie i jawne jednostki; nie przesądza, czy okrąg jest otworem.' if out else '')
