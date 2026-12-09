@@ -56,3 +56,28 @@ def impact_report(out,data):
             for j,c in enumerate(r['changes']):
                 z=c.get('impact') or classify(c)
                 w.writerow([safe_cell(r['name']),j+1,safe_cell(c.get('old','')),safe_cell(c.get('new','')),safe_cell(', '.join(z['categories'])),safe_cell(', '.join(z['processes'])),safe_cell(z['priority']),safe_cell(z['basis'])])
+
+
+def refine_integer_shift(a,b,M,quality):
+    """Check a nearby integer shift at original resolution, never widen tolerance.
+    Compare complete grayscale images on one common, unclipped canvas.
+    """
+    import cv2,numpy as np
+    if quality<.8 or not np.isfinite(M).all() or not np.allclose(M[:,:2],np.eye(2),atol=1e-8,rtol=0):return M,False
+    delta=M[:,2];rounded=np.rint(delta)
+    offset=float(np.max(np.abs(delta-rounded)))
+    if offset<1e-8 or offset>.5:return M,False
+    lo=np.minimum([0,0],np.floor(np.minimum(delta,rounded))).astype(int)-1
+    hi=np.maximum([a.shape[1],a.shape[0]],np.ceil(np.maximum(delta,rounded)).astype(int)+[b.shape[1],b.shape[0]])+1
+    w,h=map(int,hi-lo)
+    if w*h>12_000_000:return M,False
+    A=np.full((h,w),255,np.uint8);x,y=map(int,-lo);A[y:y+a.shape[0],x:x+a.shape[1]]=a
+    def loss(d):
+        t=np.array([[1.,0.,d[0]-lo[0]],[0.,1.,d[1]-lo[1]]])
+        B=cv2.warpAffine(b,t,(w,h),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT,borderValue=255)
+        return cv2.norm(A,B,cv2.NORM_L1)
+    old=loss(delta);new=loss(rounded)
+    if new+1<old*.98:
+        result=M.copy();result[:,2]=rounded
+        return result,True
+    return M,False
