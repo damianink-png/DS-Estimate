@@ -4,7 +4,8 @@
   let W=$derived(layers?.width||1),H=$derived(layers?.height||1);
   let zoom=$state(1),cx=$state(0),cy=$state(0),drag=$state(null),newFrame=$state(false);
   let vb=$derived(cx-W/zoom/2+' '+(cy-H/zoom/2)+' '+W/zoom+' '+H/zoom);
-  const clipId=$props.id()+'-wipe';
+  const uid=$props.id();
+  const clipId=uid+'-wipe';
   $effect(()=>{layers;zoom=1;cx=W/2;cy=H/2;drag=null;});
   $effect(()=>{focusKey;if(focus){let [x,y,u,v]=focus;zoom=Math.max(1,Math.min(20,.65*Math.min(W/Math.max(1,u-x),H/Math.max(1,v-y))));cx=(x+u)/2;cy=(y+v)/2;}});
   $effect(()=>{if(mode!=='Migawka'){newFrame=false;return;}const timer=setInterval(()=>newFrame=!newFrame,650);return ()=>clearInterval(timer);});
