@@ -417,3 +417,119 @@ replace('bridge.py',"""        proposals,na,nb=views.propose(a,b,ignores[0]+[p[0
         proposals,na,nb=views.propose(a,b,*excludes,s['scale'])
         return dict(proposals=(named+proposals)[:40-len(pairs)],a=na+len(named),b=nb+len(named))""")
 replace('src/App.svelte','>Para {i+1} · {Math.round(p[2]*100)}%</button>','>Para {i+1}{p[3]?\' · \'+p[3]:\'\'} · {Math.round(p[2]*100)}%</button>')
+
+replace('bridge.py',"    if op=='match_pages':return S10.page_proposals(req['paths'],cache)",'''    if op=='preview_pages':
+        specs=req['docs']
+        if not isinstance(specs,list) or not 1<=len(specs)<=2:
+            raise ValueError('Wybierz jedną lub dwie strony do podglądu.')
+        previews=[]
+        for spec in specs:
+            if spec.get('fingerprint') and S10.fingerprint(spec['path'])!=spec['fingerprint']:
+                raise ValueError('Plik źródłowy zmienił się. Wczytaj ponownie.')
+            _,image=S10.cached_render(spec,45,cache)
+            previews.append(dict(src=png(image),width=image.shape[1],height=image.shape[0]))
+        return {'previews': previews}
+    if op=='match_pages':return S10.page_proposals(req['paths'],cache)''')
+
+replace('src/App.svelte','  async function matchPages(){', '''  let pageBrowser=$state(false), pageThumbs=$state({}), pageThumbErrors=$state({});
+  let thumbQueue=Promise.resolve(), browserGeneration=0;
+  let pageRows=$derived(pageSuggestions?[
+    ...pageSuggestions.pairs.map(p=>({p,items:[{side:0,page:p.a},{side:1,page:p.b}]})),
+    ...pageSuggestions.unmatchedA.map(page=>({p:null,items:[{side:0,page}]})),
+    ...pageSuggestions.unmatchedB.map(page=>({p:null,items:[{side:1,page}]}))
+  ]:[]);
+
+  function closePageBrowser(){
+    pageBrowser=false;
+    browserGeneration++;
+  }
+  async function browsePages(){
+    if(!pageSuggestions){
+      await matchPages();
+      if(!pageSuggestions)return;
+    }
+    pageBrowser=true;
+  }
+  function loadVisibleThumbnails(node,{row,index}){
+    const generation=browserGeneration;
+    const observer=new IntersectionObserver(entries=>{
+      if(!entries.some(entry=>entry.isIntersecting))return;
+      observer.disconnect();
+      if(pageThumbs[index])return;
+      pageThumbErrors[index]='';
+      thumbQueue=thumbQueue.then(async()=>{
+        if(generation!==browserGeneration||!pageBrowser)return;
+        try{
+          const request=row.items.map(({side,page})=>({
+            path:docs[side].path,page,fingerprint:docs[side].fingerprint
+          }));
+          const result=await call('preview_pages',{docs:request});
+          if(generation===browserGeneration)pageThumbs[index]=result.previews;
+        }catch(e){
+          if(generation===browserGeneration)pageThumbErrors[index]=String(e);
+        }
+      });
+    },{root:node.closest('.page-browser-scroll'),rootMargin:'180px'});
+    observer.observe(node);
+    return {destroy:()=>observer.disconnect()};
+  }
+  async function choosePageRow(row){
+    closePageBrowser();
+    if(row.p){
+      await openPair(row.p);
+      return;
+    }
+    const {side,page}=row.items[0];
+    const previous=pageSuggestions;
+    await load(side,docs[side].path,page);
+    pageSuggestions=previous;
+  }
+  async function matchPages(){''')
+replace('src/App.svelte',"""pageSuggestions=await call('match_pages',{paths:docs.map(d=>d.path)});""","""const suggestions=await call('match_pages',{paths:docs.map(d=>d.path)});
+    pageThumbs={};pageThumbErrors={};pageSuggestions=suggestions;""")
+replace('src/App.svelte','pageSuggestions=null;pairs=[];', 'closePageBrowser();pageThumbs={};pageThumbErrors={};pageSuggestions=null;pairs=[];')
+replace('src/App.svelte','onclick={matchPages}>⇄ <span>Dopasuj strony</span>', 'onclick={browsePages}>⇄ <span>Przeglądaj strony</span>')
+replace('src/App.svelte','{#if allOpen}\n  <dialog','''{#if pageBrowser}
+  <dialog class="source-detail view-dialog" aria-label="Przegląd stron" use:openViewDialog onclose={closePageBrowser}>
+    <div class="detail-toolbar">
+      <b>Przegląd stron · {pageSuggestions.pairs.length} par</b>
+      <span>Bez pary: A {pageSuggestions.unmatchedA.length} · B {pageSuggestions.unmatchedB.length}</span>
+      <form method="dialog"><button>Zamknij · Esc</button></form>
+    </div>
+    <div class="page-browser-scroll" tabindex="0" role="region" aria-label="Przewijane strony rysunków">
+      {#each pageRows as row,index (index)}
+        <section class="page-browser-row" use:loadVisibleThumbnails={{row,index}}>
+          <div class="detail-toolbar">
+            <b>{row.p?`A ${row.p.a+1} ↔ B ${row.p.b+1}`:`Bez pary · ${row.items[0].side?'B':'A'} ${row.items[0].page+1}`}</b>
+            <span>{row.p?.basis||''}</span>
+            <button disabled={busy} onclick={()=>choosePageRow(row)}>{row.p?'Otwórz parę do analizy':'Otwórz stronę'}</button>
+          </div>
+          {#if pageThumbErrors[index]}<p role="status">{pageThumbErrors[index]}</p>{/if}
+          <div class="page-browser-images">
+            {#each row.items as item,j}
+              {@const preview=pageThumbs[index]?.[j]}
+              <div class="page-browser-image">
+                {#if preview}
+                  <img src={preview.src} alt={`Rysunek ${item.side?'B':'A'}, strona ${item.page+1}`}
+                       width={preview.width} height={preview.height}/>
+                {:else if !pageThumbErrors[index]}
+                  <span>Wczytywanie strony…</span>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        </section>
+      {/each}
+    </div>
+  </dialog>
+{/if}
+{#if allOpen}
+  <dialog''')
+with Path('src/style.css').open('a',encoding='utf-8') as f:
+    f.write("""
+.page-browser-scroll{flex:1;min-height:0;overflow-y:scroll;scrollbar-gutter:stable;scrollbar-color:var(--muted) var(--surface);padding:4px 10px 12px 4px}
+.page-browser-row{border:1px solid var(--line);border-radius:8px;margin-bottom:12px;padding:10px;min-height:min(65vh,620px)}
+.page-browser-images{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:8px}
+.page-browser-image{min-height:200px;background:var(--canvas);display:grid;place-items:center}
+.page-browser-image img{display:block;width:100%;height:auto;max-height:70vh;object-fit:contain}
+""")
