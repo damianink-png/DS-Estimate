@@ -69,3 +69,27 @@ p.write_text(s+"""
 - Pomocnicza identyfikacja jawnych ramek z glifem GD&T, natywnych obiektów TOLERANCE i nazwanych bloków spoin w CAD oraz trójkątnych ścieżek w pobliżu opisów a/z w PDF. Nie jest pełną interpretacją symboli ani ich powiązań z detalami. Nie ukrywa zmian.
 - Opcjonalny test OpenCL: sprawdzenie urządzenia GPU i zgodności masek dla tolerancji 1 px, porównanie czasów z CPU; wynik CPU jest referencyjny. Bez gwarancji przyspieszenia, domyślnie wyłączony.
 """,encoding='utf-8')
+
+
+replace('bridge.py',"    if op=='source_detail':",'''    if op=='hd_compare':
+        return D16.hd_compare(read_json(cache/'manifest.json'),int(req.get('dpi',400)),int(req.get('tolerance',1)))
+    if op=='source_detail':''')
+replace('src/App.svelte','let detail=$state(null),detailZoom=$state(1);','''let detail=$state(null),detailZoom=$state(1),hd=$state(null),hdDpi=$state(400),hdOpen=$state(false);
+  async function runHD(){await task('Analiza HD kafelkami…',async()=>{hd=await call('hd_compare',{dpi:Number(hdDpi),tolerance:settings.tolerance});status=hd.note;});}
+''')
+replace('src/App.svelte',"function invalidate(){detail=null;","function invalidate(){detail=null;hd=null;hdOpen=false;")
+replace('src/App.svelte',"if(e.key==='Escape'&&detail)","if(e.key==='Escape'&&hdOpen){hdOpen=false;return;}if(e.key==='Escape'&&detail)")
+replace('src/App.svelte',">Detal HD</button>",'''>Detal HD</button><button disabled={busy||!docs.every(d=>d?.kind==='pdf')} onclick={()=>hdOpen=true}>Analiza HD</button>''')
+replace('src/App.svelte','{#if detail}\n  <section class="source-detail"', '''{#if hdOpen}
+  <section class="source-detail" role="dialog" aria-modal="true" aria-label="Analiza HD całego PDF">
+    <div class="detail-toolbar"><b>Analiza HD całego PDF</b><span>Bez wyrównania arkuszy</span><button onclick={()=>hdOpen=false}>Zamknij · Esc</button></div>
+    <p>Porównywanie równych formatów stron bez wyrównania, par rzutów i masek. Dodatkowy wynik niezależny od analizy głównej.</p>
+    <label>Rozdzielczość <select aria-label="DPI analizy HD" bind:value={hdDpi} disabled={busy}><option value={200}>200 DPI</option><option value={300}>300 DPI</option><option value={400}>400 DPI</option><option value={600}>600 DPI</option></select></label>
+    <button class="primary" disabled={busy} onclick={runHD}>Oblicz różnice kafelkami</button>
+    {#if hd}<p>{hd.width} × {hd.height} px · {hd.dpi} DPI · {hd.changedTiles} / {hd.tiles} zmienionych kafelków</p><p>Dodano: {hd.added} px · Usunięto: {hd.removed} px</p><div class="hd-rows">{#each hd.rows as r}<div class="setting"><span>X {r.x}, Y {r.y} · {r.width} × {r.height} px</span><span>+{r.added} / −{r.removed}</span></div>{/each}</div><small>{hd.note}</small>{/if}
+  </section>
+{/if}
+{#if detail}
+  <section class="source-detail"''')
+with Path('src/style.css').open('a',encoding='utf-8') as f:f.write('\n.hd-rows{overflow:auto;min-height:0;flex:1}.source-detail p{margin:4px 0}\n')
+with Path('README.md').open('a',encoding='utf-8') as f:f.write('\n- Analiza HD całych równych stron PDF bez wyrównania, do 150 mln pikseli, 200–600 DPI. Natywne renderowanie kafelków z halo i liczenie rdzeni. Osobny wynik, bez masek i par rzutów, nie zastępuje zwykłego porównania.\n')
