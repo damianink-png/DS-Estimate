@@ -118,3 +118,27 @@ def test_tiled_requires_same_page_geometry():
     with fitz.open() as a,fitz.open() as b:
         x=a.new_page(width=200,height=100);y=b.new_page(width=200,height=101)
         with pytest.raises(ValueError):D.tiled_pages(x,y)
+
+
+def test_mixed_selected_views(tmp_path):
+    import mixed14 as M
+    import engine as E
+    import ezdxf
+    d=ezdxf.new(units=4);lay=d.modelspace()
+    lines=[((0,0),(100,0)),((100,0),(100,60)),((100,60),(0,60)),((0,60),(0,0)),((10,15),(75,15))]
+    for a,b in lines:lay.add_line(a,b)
+    cad=tmp_path/'shape.dxf';d.saveas(cad);doc=E.open_document(cad);im,T=doc.render(0,100,return_transform=True);H,W=im.shape
+    pdf=tmp_path/'shape.pdf'
+    with fitz.open() as p:
+        page=p.new_page(width=(W+100)*72/100,height=(H+100)*72/100)
+        def xy(v):return tuple((T[:,:2]@np.asarray(v)+T[:,2]+[50,50])*72/100)
+        for a,b in lines:page.draw_line(xy(a),xy(b),width=.4)
+        page.insert_text((5,20),'Outside selected view');p.save(pdf)
+    docs=[doc,E.open_document(pdf)]
+    imgs=[im,docs[1].render(0,100)]
+    region=[(0,0,W,H),(50,50,W+50,H+50)]
+    r=E.compare(imgs[0],imgs[1][50:H+50,50:W+50],name='Rzut 1',auto=False,tolerance=1)
+    result,note=M.mixed_compare(docs,[0,0],imgs,r,100,.2,curves=True,region=region)
+    assert result.name.endswith('Rzut 1') and result.added==result.removed==0,note
+    seg=M.clip_region([np.array([[-10.,5.],[20.,5.]])],(0,0,10,10))
+    assert np.allclose(seg[0],[[0,5],[10,5]])
