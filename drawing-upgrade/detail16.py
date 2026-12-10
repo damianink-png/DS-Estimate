@@ -126,7 +126,8 @@ def pdf_symbols(path,index):
             if len(unique)!=3:continue
             p=np.asarray(unique);span=np.ptp(p,axis=0)
             if not (2<=span[0]<=28 and 2<=span[1]<=28):continue
-            if abs(np.cross(p[1]-p[0],p[2]-p[0]))<span[0]*span[1]*.2:continue
+            a,b=p[1]-p[0],p[2]-p[0]
+            if abs(a[0]*b[1]-a[1]*b[0])<span[0]*span[1]*.2:continue
             if not any(abs(v[1].y-v[2].y)<.2 for v in lines):continue
             triangles.append(fitz.Rect(*p.min(0),*p.max(0)))
         if len(frames)*len(words)+len(triangles)*len(words)>2_000_000:return [],'limit kandydatów symboli'
