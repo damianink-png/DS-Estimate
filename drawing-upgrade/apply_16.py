@@ -400,3 +400,20 @@ with Path('src/style.css').open('a',encoding='utf-8') as f:
 .sidebar:not(.result-side)>*{flex-shrink:0}
 .sidebar:not(.result-side) .pair-list{max-height:180px}
 """)
+
+replace('bridge.py','            annotations.extend(bom);note+=\' \'+bomnote','''            annotations.extend(bom);note+=' '+bomnote
+            annotations.extend(AD11.pdf_content_annotations(docs,[int(d.get('page',0)) for d in specs]))''')
+replace('src/App.svelte','{Math.round(p.quality*100)}%</button>{/each}', '{p.basis||Math.round(p.quality*100)+\'%\'}</button>{/each}')
+replace('bridge.py',"""        proposals,na,nb=views.propose(a,b,ignores[0]+[p[0] for p in pairs],ignores[1]+[p[1] for p in pairs],s['scale']);return dict(proposals=proposals[:40-len(pairs)],a=na,b=nb)""","""        excludes=[ignores[i]+[p[i] for p in pairs] for i in range(2)]
+        named=[]
+        if all(d.kind=='pdf' for d in docs):
+            pages=[int(d.get('page',0)) for d in specs]
+            markers=AD11.title_block_markers(docs,pages,imgs)
+            for i,points in enumerate(markers):
+                excludes[i].extend((x-1,y-1,x+1,y+1) for x,y in points)
+            named=AD11.named_view_pairs(docs,pages,imgs,excludes,s['scale'])
+        for i in range(2):
+            excludes[i].extend(p[i] for p in named)
+        proposals,na,nb=views.propose(a,b,*excludes,s['scale'])
+        return dict(proposals=(named+proposals)[:40-len(pairs)],a=na+len(named),b=nb+len(named))""")
+replace('src/App.svelte','>Para {i+1} · {Math.round(p[2]*100)}%</button>','>Para {i+1}{p[3]?\' · \'+p[3]:\'\'} · {Math.round(p[2]*100)}%</button>')

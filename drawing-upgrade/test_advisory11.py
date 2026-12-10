@@ -40,3 +40,14 @@ def test_scan_auxiliary_preserves_full_result(tmp_path):
     d=process({'op':'compare','docs':[{'path':str(x)} for x in (p,q)],'settings':{'auto':False,'scanHatch':True}},tmp_path/'cache')
     assert d['results'][0]['added']>0
     assert any(r['name'].startswith('Filtr skanu') and r['layer'] is None for r in d['results']),d['note']
+
+
+def test_bom_uses_stable_part_number_when_position_changes(monkeypatch):
+    first = {'26': {'Part No.':'PART-A', 'Finish':'Paint'}}
+    second = {'4': {'Part No.':'PART-A', 'Finish':'NA'}, '26': {'Part No.':'PART-B'}}
+    monkeypatch.setattr(A, 'bom_rows', lambda path,_: (first if path==1 else second, set()))
+    from types import SimpleNamespace
+    rows,_ = A.bom_changes([SimpleNamespace(path=1),SimpleNamespace(path=2)],[0,0])
+    assert [r['field'] for r in rows] == ['BOM poz. 26 → 4','BOM poz. 26']
+    assert rows[0]['old']=='Pozycja: 26 | Finish: Paint'
+    assert rows[1]['old']=='' and rows[1]['new']=='Part No.: PART-B'

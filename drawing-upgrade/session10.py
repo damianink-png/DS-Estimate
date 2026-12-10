@@ -119,6 +119,17 @@ def load_session(req,cache):
         if fingerprint(d['path'])!=sha:raise ValueError('Pliki zmieniły się od zapisania sesji; wczytaj ręcznie.')
     return {'spec':spec}
 
+def pdf_sheet_key(page):
+    # Read the title block independently of the page's physical order.
+    title = page.get_text(clip=page.rect & (0, page.rect.height * .75,
+                                           page.rect.width, page.rect.height))
+    numbers = set(re.findall(r'(?:\bSheet|\bArkusz)\s*:?\s*(\d+)\s*/\s*\d+', title, re.I))
+    drawings = set(re.findall(r'(?<![\w.-])([\w][\w.-]*\.dwg)\b', title.casefold()))
+    if len(numbers) == len(drawings) == 1:
+        return next(iter(drawings)), int(next(iter(numbers)))
+    return None
+
+
 def page_proposals(paths,cache):
     """Reciprocal unique match, exact embedded-text or exact thumbnail first.
     Ambiguous, added and removed pages remain explicit. No auto-accept."""
@@ -132,35 +143,43 @@ def page_proposals(paths,cache):
             small=cv2.resize(a,(64,64),interpolation=cv2.INTER_AREA)
             desc=(small<230).astype(np.uint8)
             text=''
+            key=None
             if d.kind=='pdf':
                 import pymupdf
                 with pymupdf.open(d.path) as pdf:
-                    text=' '.join(pdf[i].get_text().casefold().split())
-            out.append((desc,text))
+                    page=pdf[i]
+                    raw=page.get_text()
+                    text=' '.join(raw.casefold().split())
+                    key=pdf_sheet_key(page)
+            out.append((desc,text,key))
         return out
     a,b=map(signatures,docs)
 
-    def text_indices(pages):
-        indices = {}
-        for i, (_, text) in enumerate(pages):
-            if text:
-                indices.setdefault(text, []).append(i)
-        return indices
+    def unique_matches(field, left, right, method):
+        def indices(pages, available):
+            found = {}
+            for i in available:
+                key = pages[i][field]
+                if key:
+                    found.setdefault(key, []).append(i)
+            return found
+        aa, bb = indices(a, left), indices(b, right)
+        return [{'a': group[0], 'b': bb[key][0], 'quality': 1., 'basis': method}
+                for key, group in aa.items() if len(group) == len(bb.get(key, ())) == 1]
 
-    indices_a, indices_b = map(text_indices, (a, b))
+    remaining_a = list(range(len(a)))
+    remaining_b = list(range(len(b)))
     pairs = []
-    for text, aa in indices_a.items():
-        bb = indices_b.get(text, [])
-        if len(aa) == len(bb) == 1:
-            pairs.append({'a': aa[0], 'b': bb[0], 'quality': 1.})
-
-    matched_a = {p['a'] for p in pairs}
-    matched_b = {p['b'] for p in pairs}
-    remaining_a = [i for i in range(len(a)) if i not in matched_a]
-    remaining_b = [j for j in range(len(b)) if j not in matched_b]
+    for field, method in ((2, 'Numer arkusza i plik DWG w tabliczce'), (1, 'Identyczny tekst')):
+        matched = unique_matches(field, remaining_a, remaining_b, method)
+        pairs.extend(matched)
+        used_a = {p['a'] for p in matched}
+        used_b = {p['b'] for p in matched}
+        remaining_a = [i for i in remaining_a if i not in used_a]
+        remaining_b = [j for j in remaining_b if j not in used_b]
 
     def score(x,y):
-        A,t=x;B,u=y
+        A,t,_=x;B,u,_=y
         if t and t==u:return 1.
         return 2*float((A&B).sum())/max(1,int(A.sum()+B.sum()))
 

@@ -161,3 +161,19 @@ def test_six_aligned_views_in_one_overlay(tmp_path):
     for y in (0, 540):
         for x in (0, 760, 1520):
             assert (old[y+34:y+540, x:x+760] == 0).any()
+
+
+def test_page_proposal_number_in_title_block_survives_revision_changes(tmp_path):
+    import pymupdf
+    paths = [tmp_path/'a.pdf', tmp_path/'b.pdf']
+    for path, order, revision in zip(paths, [(1,2),(2,1)], ['Review','Production']):
+        with pymupdf.open() as doc:
+            for n in order:
+                page=doc.new_page(width=400,height=300)
+                page.insert_text((30,70),f'{revision} text {n}')
+                page.insert_text((200,250),f'Sheet: {n}/2')
+                page.insert_text((200,270),'ABC-20_PRO.dwg')
+            doc.save(path)
+    matches = S.page_proposals(paths,tmp_path)['pairs']
+    assert [(p['a'],p['b']) for p in matches]==[(0,1),(1,0)]
+    assert all('tabliczce' in p['basis'] for p in matches)
