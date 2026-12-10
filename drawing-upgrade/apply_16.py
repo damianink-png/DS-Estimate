@@ -892,3 +892,86 @@ replace('bridge.py',"""            previews=[]
                     previews.append(png(asarray(im)))""")
 replace('bridge.py',"""annotations=raster['annotations'],previews=previews,""","""annotations=raster['annotations'],previews=previews,geometry=geometry,""")
 replace('src/App.svelte',"""<details><summary>Pokaż różnice rzutu {j}</summary>""","""<details><summary>{report.geometry[j-1]||`Pokaż różnice rzutu ${j}`}</summary>""")
+
+replace('src/App.svelte',"""  async function run(){if(viewTarget""","""  let alignmentOpen=$state(false);
+  let multiPagePdf=$derived(docs.every(d=>d?.kind==='pdf')&&docs.some(d=>d.pages.length>1));
+  async function runPrimary(){
+    if(!ready||busy||documentBusy)return;
+    if(multiPagePdf){
+      await browsePages();
+      if(pageBrowser&&pageSuggestions.pairs.length)await compareDocument();
+    }else{
+      await run(true);
+    }
+  }
+  async function run(automatic=false){if(!ready||busy)return;if(viewTarget""")
+replace('src/App.svelte',"""if(v.proposals.length){proposals=v.proposals;status='Sprawdź wykryte pary, zatwierdź i ponownie kliknij Porównaj.';return;}""","""if(v.proposals.length){proposals=v.proposals;if(automatic){accept();}else{alignmentOpen=true;status='Sprawdź wykryte pary, zatwierdź i ponownie kliknij Porównaj.';return;}}""")
+replace('src/App.svelte',"""function globalKey(e){""","""function globalKey(e){
+    if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&tab==='Porównanie'&&!e.repeat&&!document.querySelector('dialog[open]')){
+      e.preventDefault();runPrimary();return;
+    }""")
+replace('src/App.svelte',"""pendingReview=null;proposalsHandled=false;anchors=""","""pendingReview=null;alignmentOpen=false;proposalsHandled=false;anchors=""")
+replace('src/App.svelte',"""  function setSelect(i,r){""","""  function setSelect(i,r){if(r)alignmentOpen=true;""")
+replace('src/App.svelte',"""<div class="section-label">01 / PLIKI ŹRÓDŁOWE</div>""","""<h2 class="comparison-sidebar-title">Pliki źródłowe</h2>""")
+replace('src/App.svelte',"""{#each docs as d,i}<button class="file-card" ""","""{#each docs as d,i}<div class="comparison-file"><button class="file-card" """)
+replace('src/App.svelte',"""<button class="remove-file" disabled={busy} onclick={()=>removeFile(i)}>Usuń plik {i?'B':'A'}</button>{/if}{/each}""","""<button class="remove-file" disabled={busy} aria-label={`Usuń plik ${i?'B':'A'}`} title={`Usuń plik ${i?'B':'A'}`} onclick={()=>removeFile(i)}>×</button>{/if}</div>{/each}
+      <div class="comparison-primary">
+        <button class="primary" disabled={!ready||busy||viewTarget!==null||pointMode} onclick={runPrimary}
+                title="Ctrl+Enter">{multiPagePdf?'Porównaj cały PDF':'Porównaj rewizje'}</button>
+      </div>""")
+replace('src/App.svelte',"""      <div class="session-buttons"><button disabled={!ready||busy} onclick={saveSession} title="Zapisz ustawienia, pliki i pary">Zapisz sesję</button><button disabled={busy} onclick={restoreSession}>Otwórz</button></div>""","""      <details class="comparison-tools">
+        <summary>Sesja</summary>
+        <div class="session-buttons"><button disabled={!ready||busy} onclick={saveSession}>Zapisz sesję</button><button disabled={busy} onclick={restoreSession}>Otwórz sesję</button></div>
+      </details>""")
+replace('src/App.svelte',"""      {#if pageSuggestions}<div class="proposal"><b>Propozycje stron: {pageSuggestions.pairs.length}</b><div class="page-pairs">{#each pageSuggestions.pairs as p}<button disabled={busy} onclick={()=>openPair(p)}>A {p.a+1} → B {p.b+1} · {p.basis||Math.round(p.quality*100)+'%'}</button>{/each}</div><small>Bez pary: A {pageSuggestions.unmatchedA.length} · B {pageSuggestions.unmatchedB.length}</small></div>{/if}
+      <div class="section-label">02 / WYRÓWNANIE RZUTÓW</div>""","""      <details class="comparison-tools" bind:open={alignmentOpen}>
+        <summary>Rzuty i wyrównanie{pairs.length?` · ${pairs.length} par`:''}</summary>
+        <div class="comparison-tools-body">""")
+replace('src/App.svelte',"""      <div class="bottom-actions"><button class="primary" disabled={!ready||busy||proposals.length>0||viewTarget!==null} onclick={run}>▶ &nbsp; Porównaj rewizje</button></div>""","""        <button disabled={!ready||busy||proposals.length>0||viewTarget!==null} onclick={()=>run()}>
+          Porównaj wybraną parę
+        </button>
+        </div>
+      </details>""")
+replace('src/App.svelte',"""<span class="offline"><i></i> OFFLINE</span><span class="version">0.16 beta</span>""","")
+replace('src/App.svelte',"""<h1>Rysunki źródłowe</h1><p>Zaznacz rzuty lub wykryj je automatycznie. Suwak i nakładanie są w Wynikach.</p>""","""<h1>Rysunki źródłowe</h1>""")
+replace('src/App.svelte',"""          <div class="page-browser-images">
+            {#each row.items""","""          <details class="page-source-previews" open={!documentResults[index]}>
+            <summary>Podgląd źródeł</summary>
+          <div class="page-browser-images">
+            {#each row.items""")
+replace('src/App.svelte',"""          </div>
+        </section>
+      {/each}
+    </div>
+  </dialog>
+{/if}
+{#if allOpen}""","""          </div>
+          </details>
+        </section>
+      {/each}
+    </div>
+  </dialog>
+{/if}
+{#if allOpen}""")
+with Path('src/style.css').open('a',encoding='utf-8') as f:
+    f.write("""
+.comparison-sidebar-title{margin:0 0 6px;font-size:15px}
+.comparison-file{display:flex;align-items:stretch;gap:4px}
+.comparison-file .file-card{flex:1;min-width:0}
+.comparison-file .remove-file{align-self:stretch;flex:0 0 30px;padding:0;font-size:17px}
+.comparison-primary{margin:5px 0 8px}
+.comparison-primary button{width:100%;min-height:42px}
+.comparison-tools{padding:9px 10px;border:1px solid var(--line);border-radius:8px}
+.comparison-tools summary,.page-source-previews summary{cursor:pointer;font-weight:600}
+.comparison-tools-body{display:flex;flex-direction:column;gap:6px;padding-top:8px}
+.comparison-tools>.session-buttons{padding-top:8px}
+.page-source-previews{margin-top:12px}
+""")
+replace('src/App.svelte',"""<svelte:window onkeydown={globalKey}/>
+{#if revisionFocus}""","""<svelte:window onkeydown={globalKey}/>
+<div class:light class="app">
+{#if revisionFocus}""")
+replace('src/App.svelte',"""<div class:light class="app">
+  <header>""","""  <header>""")
+replace('src/App.svelte',"""onclick={()=>tab=t}>{t}{#if t==='Wyniki'&&results.length}<span class="count">{results.length}</span>{/if}""","""onclick={()=>{if(t==='Wyniki'&&!results.length&&Object.keys(documentResults).length)browsePages();else tab=t;}}>{t}{#if t==='Wyniki'&&(results.length||Object.keys(documentResults).length)}<span class="count">{results.length||Object.keys(documentResults).length}</span>{/if}""")
+replace('src/App.svelte',"""onclick={browsePages}>⇄ <span>Przeglądaj strony</span>""","""onclick={browsePages}><span>{Object.keys(documentResults).length?'Wyniki wszystkich stron':'Przeglądaj strony'}</span>""")
