@@ -165,3 +165,50 @@ def symbol_changes(docs,pages):
             fmt=lambda v:'; '.join(f'{t} ×{n}' for t,n in v)[:1500]
             rows.append({'field':label,'old':fmt(old),'new':fmt(new)})
     return rows,'Symbole: pomocnicze kandydaty z jawnych glifów/ramek, trójkątnych ścieżek przy a/z lub natywnych obiektów CAD; wymagają oceny, brak kandydata nie potwierdza zgodności.'
+
+
+def render_gray_region(page,z,box):
+    x,y,u,v=map(int,box)
+    clip=fitz.Rect(x/z,y/z,u/z,v/z)
+    pix=page.get_pixmap(matrix=fitz.Matrix(z,z),clip=clip,colorspace=fitz.csGRAY,alpha=False)
+    arr=np.frombuffer(pix.samples,np.uint8).reshape(pix.height,pix.stride)[:,:pix.width]
+    X=x-pix.x;Y=y-pix.y
+    if X<0 or Y<0 or X+u-x>pix.width or Y+v-y>pix.height:raise ValueError('Niezgodne granice kafelka PDF.')
+    return arr[Y:Y+v-y,X:X+u-x].copy()
+
+def tiled_pages(a,b,dpi=400,tolerance=1,tile=1024):
+    """Fixed page-coordinate comparison, no registration, no full bitmap.
+    Render halo around each tile for the distance threshold. Count only core pixels.
+    """
+    if not 200<=dpi<=600 or not 0<=tolerance<=12 or not 64<=tile<=2048:raise ValueError('Parametry analizy HD poza zakresem.')
+    if a.rotation!=b.rotation or abs(a.rect.width-b.rect.width)>.001 or abs(a.rect.height-b.rect.height)>.001:
+        raise ValueError('Analiza HD wymaga jednakowych wymiarów i obrotu stron.')
+    z=dpi/72.;rect=(a.rect*fitz.Matrix(z,z)).irect;W,H=rect.width,rect.height
+    if W*H>150_000_000:raise ValueError('Limit 150 mln pikseli analizy HD; zmniejsz DPI.')
+    halo=tolerance+8;added=removed=0;rows=[];checked=0
+    for y in range(0,H,tile):
+        for x in range(0,W,tile):
+            u,v=min(W,x+tile),min(H,y+tile);x0,y0=max(0,x-halo),max(0,y-halo);x1,y1=min(W,u+halo),min(H,v+halo)
+            A=render_gray_region(a,z,(x0,y0,x1,y1));B=render_gray_region(b,z,(x0,y0,x1,y1))
+            checked+=1
+            if np.array_equal(A,B):continue
+            ia,ib=E.ink(A),E.ink(B);ys=slice(y-y0,v-y0);xs=slice(x-x0,u-x0)
+            if tolerance==0:
+                ad=(ib[ys,xs]>0)&(ia[ys,xs]==0);rm=(ia[ys,xs]>0)&(ib[ys,xs]==0)
+            else:
+                da=cv2.distanceTransform(1-ia,cv2.DIST_L2,5);ad=(ib[ys,xs]>0)&(da[ys,xs]>tolerance);del da
+                db=cv2.distanceTransform(1-ib,cv2.DIST_L2,5);rm=(ia[ys,xs]>0)&(db[ys,xs]>tolerance)
+            na,nr=int(ad.sum()),int(rm.sum());added+=na;removed+=nr
+            if na or nr:rows.append({'x':x,'y':y,'width':u-x,'height':v-y,'added':na,'removed':nr})
+    return dict(width=W,height=H,dpi=dpi,tolerance=tolerance,tiles=checked,changedTiles=len(rows),added=added,removed=removed,rows=rows,
+        note='Niezależna analiza PDF w układzie stron, bez wyrównania, masek, filtrów wielkości i wektora. Nie sumować z wynikiem głównym. Kafelki nie potwierdzają zgodności konstrukcyjnej.')
+
+def hd_compare(data,dpi=400,tolerance=1):
+    meta=data['meta'];specs=meta['docs'];paths=[Path(x['path']) for x in specs]
+    if any(p.suffix.casefold()!='.pdf' for p in paths):raise ValueError('Analiza HD dostępna dla dwóch PDF.')
+    if meta['pairs'] or any(meta['ignores']):raise ValueError('Analiza HD całego arkusza wymaga braku par i masek.')
+    if [fingerprint(p) for p in paths]!=meta['fingerprints']:raise ValueError('Pliki źródłowe zmieniły się.')
+    with fitz.open(str(paths[0])) as a,fitz.open(str(paths[1])) as b:
+        result=tiled_pages(a[int(specs[0].get('page',0))],b[int(specs[1].get('page',0))],int(dpi),int(tolerance))
+    if [fingerprint(p) for p in paths]!=meta['fingerprints']:raise ValueError('Pliki źródłowe zmieniły się podczas analizy.')
+    return result
