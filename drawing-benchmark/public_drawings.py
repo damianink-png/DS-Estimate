@@ -17,6 +17,11 @@ SOURCES=[
 ('VoronDesign/Voron-2','7b32e405f0719881cca782500c822e01e3b16bf2','Drawing_DXFs/Panels/Bottom_Panel.pdf'),
 ('VoronDesign/Voron-2','7b32e405f0719881cca782500c822e01e3b16bf2','Drawing_DXFs/Panels/Back_Panel.pdf'),
 ]
+ROBOT_REPO='openAMRobot/openamr-platform-hw'
+ROBOT_REF='54ebd606e50236dd448776f159b2a7448c95406f'
+ROBOT_PARTS=['MMP.00.00.00.001 Front panel','MMP.00.00.00.002 Back panel','MMP.00.00.00.003 Side panel','MMP.01.00.00.001 Cover','MMP.01.00.00.002 Cover flange','MMP.02.00.00.001 Base']
+ROBOT_FILES=[(ROBOT_REPO,ROBOT_REF,'mechanical/cad/production_files/'+name+ext) for name in ROBOT_PARTS for ext in ('.DXF','.PDF')]
+SOURCES.extend(ROBOT_FILES)
 def fetch(repo,ref,path):
     from urllib.parse import quote
     url=f'https://raw.githubusercontent.com/{repo}/{ref}/{quote(path)}'
@@ -67,7 +72,7 @@ def pilot(path,url,digest):
     # Reproducible robustness matrix: 60 rigid transforms per actual source,
     # 24 controlled edit cases per source if the blank region is large enough.
     # These are variants of the same six public drawings, not 500 independent drawings.
-    if os.environ.get('DS_EXTENDED','1')=='1':
+    if os.environ.get('DS_EXTENDED','1')=='1' and 'VoronDesign' in url:
         for k in range(4):
             for j in range(15):
                 dy=5+j;dx=21-j
@@ -96,6 +101,17 @@ for repo,ref,path in SOURCES:
     try:p,url,digest=fetch(repo,ref,path);pilot(p,url,digest)
     except Exception as e:append(source,'load / compare','FAIL',error=str(e))
 
+# Production PDF and CAD files of the same named part differ in dimensioning and
+# layout. Exploratory comparison; no assumption that all geometry is identical.
+for part in ROBOT_PARTS:
+    try:
+        p,u,ha=fetch(ROBOT_REPO,ROBOT_REF,'mechanical/cad/production_files/'+part+'.DXF')
+        q,v,hb=fetch(ROBOT_REPO,ROBOT_REF,'mechanical/cad/production_files/'+part+'.PDF')
+        d=process({'op':'compare','docs':[{'path':str(x),'page':0} for x in (p,q)],'settings':{'dpi':100,'scale':True}},WORK/'cache')
+        results=[{'name':r['name'],'added':r['added'],'removed':r['removed'],'method':r['method']} for r in d['results']]
+        paths=[r for r in results if r['name'].startswith('Ścieżki PDF/CAD')]
+        append(u,'production PDF/DXF pair','REVIEW' if paths else 'LIMIT',new_source=v,sha256=ha,new_sha256=hb,results=results,note=d['note'])
+    except Exception as e:append(part,'production PDF/DXF pair','ERROR',error=str(e))
 # Genuine release comparison. Trees only, then fetch at most 12 unique common basenames.
 # Same basename is only a candidate, not a human-verified revision identity.
 try:
