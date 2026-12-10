@@ -1406,3 +1406,128 @@ with Path('src/style.css').open('a',encoding='utf-8') as f:
 .revision-bom-table th,.revision-bom-table td{text-align:left;vertical-align:top;padding:6px;border-bottom:1px solid var(--line)}
 @media(max-width:740px){.revision-browser-layout.has-revision-panel{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(100px,28vh) minmax(0,1fr)}}
 """)
+
+replace('src/App.svelte',"""  let stopDocument=$state(false);
+  async function compareDocument(){""","""  let stopDocument=$state(false), pairingDraft=$state(null), pagePairVersion=$state(0);
+  let documentOptions=null;
+  function comparisonOptions(){
+    return {settings:$state.snapshot(settings),detailed:detailedPages};
+  }
+  async function compareDocumentPair(pair,options){
+    try{
+      const specs=[pair.a,pair.b].map((page,i)=>({
+        path:docs[i].path,fingerprint:docs[i].fingerprint,page
+      }));
+      const viewSetup=sheetSetups[sheetKey(pair.a,pair.b)];
+      return await call('compare_page',{docs:specs,...options,viewSetup:viewSetup?$state.snapshot(viewSetup):null});
+    }catch(e){
+      return {error:String(e)};
+    }
+  }
+  function editPagePair(row){
+    const unset=row.items[0].side===0?[row.items[0].page,pageSuggestions.unmatchedB[0]??0]
+                                    :[pageSuggestions.unmatchedA[0]??0,row.items[0].page];
+    pairingDraft=row.p?{a:row.p.a,b:row.p.b,original:row.p}:{a:unset[0],b:unset[1]};
+  }
+  function replacePagePairs(nextPairs){
+    const previous=pageSuggestions.pairs;
+    const saved=new Map(previous.map((pair,i)=>[sheetKey(pair.a,pair.b),documentResults[i]]));
+    const remaining=new Set(nextPairs.map(pair=>sheetKey(pair.a,pair.b)));
+    const out={};
+    nextPairs.forEach((pair,i)=>{
+      const result=saved.get(sheetKey(pair.a,pair.b));
+      if(result)out[i]=result;
+    });
+    reportSelection=Object.fromEntries(Object.entries(reportSelection).filter(([,entry])=>
+      remaining.has(sheetKey(entry.docs[0].page,entry.docs[1].page))));
+    documentResults=out;panelDetail=null;
+    pageSuggestions={...pageSuggestions,pairs:nextPairs,
+      unmatchedA:docs[0].pages.map((_,i)=>i).filter(i=>!nextPairs.some(p=>p.a===i)),
+      unmatchedB:docs[1].pages.map((_,i)=>i).filter(i=>!nextPairs.some(p=>p.b===i)),
+      movedViews:pageSuggestions.movedViews?.filter(p=>!remaining.has(sheetKey(p.a,p.b)))||[]};
+    browserGeneration++;pagePairVersion++;pageThumbs={};pageThumbErrors={};
+  }
+  async function confirmPagePair(){
+    if(!pairingDraft||documentBusy||revisionLoading)return;
+    const {a,b,original}=pairingDraft;
+    const pair={a,b,basis:'Dopasowano ręcznie',quality:1};
+    const next=pageSuggestions.pairs.filter(p=>p.a!==a&&p.b!==b&&(p.a!==original?.a||p.b!==original?.b));
+    next.push(pair);
+    next.sort((x,y)=>x.a-y.a);
+    const index=next.indexOf(pair);
+    pairingDraft=null;
+    replacePagePairs(next);
+    if(documentResults[index]&&!documentResults[index].error){status='Zapisano ręczne dopasowanie.';return;}
+    documentBusy=true;stopDocument=false;error='';
+    status=`Porównywanie pary A ${a+1} / B ${b+1}…`;
+    try{
+      documentResults[index]=await compareDocumentPair(pair,documentOptions||comparisonOptions());
+      status=documentResults[index].error?'Porównanie tej pary nie powiodło się.':
+        `Porównano parę A ${a+1} / B ${b+1}.`;
+    }finally{documentBusy=false;}
+  }
+  function unpairPages(pair){
+    if(documentBusy||revisionLoading)return;
+    replacePagePairs(pageSuggestions.pairs.filter(p=>p.a!==pair.a||p.b!==pair.b));
+    status=`Rozłączono A ${pair.a+1} i B ${pair.b+1}.`;
+  }
+  async function compareDocument(){""")
+replace('src/App.svelte',"""    const settingsSnapshot=$state.snapshot(settings);
+    const sources=docs.map(d=>({path:d.path,fingerprint:d.fingerprint}));
+    try{
+      const matches=$state.snapshot(pageSuggestions.pairs);""","""    documentOptions=comparisonOptions();
+    try{
+      const matches=$state.snapshot(pageSuggestions.pairs);""")
+replace('src/App.svelte',"""        try{
+          const specs=[{...sources[0],page:pair.a},{...sources[1],page:pair.b}];
+          const viewSetup=sheetSetups[sheetKey(pair.a,pair.b)];
+          documentResults[index]=await call('compare_page',{docs:specs,settings:settingsSnapshot,detailed:detailedPages,
+                                                            viewSetup:viewSetup?$state.snapshot(viewSetup):null});
+        }catch(e){
+          documentResults[index]={error:String(e)};
+        }""","""        documentResults[index]=await compareDocumentPair(pair,documentOptions);""")
+replace('src/App.svelte',"""  function closePageBrowser(){
+    pageBrowser=false;
+    browserGeneration++;""","""  function closePageBrowser(){
+    pageBrowser=false;
+    pairingDraft=null;
+    browserGeneration++;""")
+replace('src/App.svelte',"""closePageBrowser();scaledViews=[];documentResults={};""","""closePageBrowser();scaledViews=[];documentResults={};documentOptions=null;""")
+replace('src/App.svelte',"""const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs,setups=sheetSetups,selection=reportSelection;
+    clearAreas();pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;
+    sheetSetups=setups;reportSelection=selection;restoreSheet(p.a,p.b);""","""const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs,setups=sheetSetups,selection=reportSelection,options=documentOptions;
+    clearAreas();pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;
+    sheetSetups=setups;reportSelection=selection;documentOptions=options;restoreSheet(p.a,p.b);""")
+replace('src/App.svelte',"""    <div class="revision-source-labels"><span>A · {docs[0]?.name}</span><span>B · {docs[1]?.name}</span></div>""","""    <div class="revision-source-labels"><span>A · {docs[0]?.name}</span><span>B · {docs[1]?.name}</span></div>
+    {#if pairingDraft}
+      <form class="page-pair-editor" onsubmit={e=>{e.preventDefault();confirmPagePair();}}>
+        <label>Strona A <select aria-label="Strona A do pary" bind:value={pairingDraft.a} disabled={documentBusy}>
+          {#each docs[0].pages as label,i}<option value={i}>{label}</option>{/each}
+        </select></label>
+        <label>Strona B <select aria-label="Strona B do pary" bind:value={pairingDraft.b} disabled={documentBusy}>
+          {#each docs[1].pages as label,i}<option value={i}>{label}</option>{/each}
+        </select></label>
+        <button class="primary" disabled={documentBusy}>Zapisz parę i porównaj</button>
+        <button type="button" onclick={()=>pairingDraft=null}>Anuluj</button>
+        {#if pageSuggestions.pairs.some(p=>(p.a===pairingDraft.a||p.b===pairingDraft.b)&&(p.a!==pairingDraft.a||p.b!==pairingDraft.b))}
+          <small>Zastąpi poprzednie pary wybranych stron.</small>
+        {/if}
+      </form>
+    {/if}""")
+replace('src/App.svelte',"""      {#each pageRows as row,index (index)}
+        <section class="page-browser-row" id={'revision-page-'+index}>""","""      {#each pageRows as row,index (pagePairVersion+'-'+index)}
+        <section class="page-browser-row" id={'revision-page-'+index}>""")
+replace('src/App.svelte',"""            <button disabled={busy||documentBusy} onclick={()=>choosePageRow(row)}>{row.p?'Otwórz parę do analizy':'Otwórz stronę'}</button>""","""            <button disabled={busy||documentBusy||revisionLoading} onclick={()=>editPagePair(row)}>{row.p?'Zmień dopasowanie':'Dopasuj stronę'}</button>
+            {#if row.p}<button disabled={busy||documentBusy||revisionLoading} onclick={()=>unpairPages(row.p)}>Rozłącz</button>{/if}
+            <button disabled={busy||documentBusy} onclick={()=>choosePageRow(row)}>{row.p?'Otwórz parę do analizy':'Otwórz stronę'}</button>""")
+with Path('src/style.css').open('a',encoding='utf-8') as f:
+    f.write('\n.page-pair-editor{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;border:1px solid var(--line);border-radius:8px}.page-pair-editor small{color:var(--muted)}\n')
+replace('src/App.svelte',"""    const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs;
+    await load(side,docs[side].path,page);
+    pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;""","""    rememberSheet();
+    const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs,
+          setups=sheetSetups,selection=reportSelection,options=documentOptions;
+    await load(side,docs[side].path,page);
+    pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;
+    sheetSetups=setups;reportSelection=selection;documentOptions=options;
+    restoreSheet(docs[0].page,docs[1].page);""")
