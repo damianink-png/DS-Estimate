@@ -168,29 +168,32 @@ def symbol_changes(docs,pages):
     return rows,'Symbole: pomocnicze kandydaty z jawnych glifów/ramek, trójkątnych ścieżek przy a/z lub natywnych obiektów CAD; wymagają oceny, brak kandydata nie potwierdza zgodności.'
 
 
-def render_gray_region(page,z,box):
-    x,y,u,v=map(int,box)
-    clip=fitz.Rect(x/z,y/z,u/z,v/z)
-    pix=page.get_pixmap(matrix=fitz.Matrix(z,z),clip=clip,colorspace=fitz.csGRAY,alpha=False)
-    arr=np.frombuffer(pix.samples,np.uint8).reshape(pix.height,pix.stride)[:,:pix.width]
-    X=x-pix.x;Y=y-pix.y
-    if X<0 or Y<0 or X+u-x>pix.width or Y+v-y>pix.height:raise ValueError('Niezgodne granice kafelka PDF.')
-    return arr[Y:Y+v-y,X:X+u-x].copy()
+def render_gray_region(page,z,box,shape):
+    x,y,u,v=map(int,box);W,H=shape
+    # PDFium retains the full-page integer device transform when rendering crops.
+    # Subtract a tiny fraction only to avoid ceil() rounding exact integers upward.
+    crop=tuple((s-1e-5)/z if s else 0. for s in (x,H-v,W-u,y))
+    bmp=page.render(scale=z,crop=crop,grayscale=True)
+    try:arr=np.array(bmp.to_pil().convert('L'))
+    finally:bmp.close()
+    if arr.shape!=(v-y,u-x):raise ValueError('Niezgodne granice kafelka PDFium.')
+    return arr
 
 def tiled_pages(a,b,dpi=400,tolerance=1,tile=1024):
     """Fixed page-coordinate comparison, no registration, no full bitmap.
     Render halo around each tile for the distance threshold. Count only core pixels.
     """
     if not 200<=dpi<=600 or not 0<=tolerance<=12 or not 64<=tile<=2048:raise ValueError('Parametry analizy HD poza zakresem.')
-    if a.rotation!=b.rotation or abs(a.rect.width-b.rect.width)>.001 or abs(a.rect.height-b.rect.height)>.001:
+    if a.get_rotation()!=b.get_rotation() or not np.allclose(a.get_size(),b.get_size(),atol=.001,rtol=0):
         raise ValueError('Analiza HD wymaga jednakowych wymiarów i obrotu stron.')
-    z=dpi/72.;rect=(a.rect*fitz.Matrix(z,z)).irect;W,H=rect.width,rect.height
+    z=dpi/72.;W,H=[math.ceil(v*z) for v in a.get_size()]
+    if (W,H)!=tuple(math.ceil(v*z) for v in b.get_size()):raise ValueError('Różne rozmiary bitmap w rozdzielczości HD.')
     if W*H>150_000_000:raise ValueError('Limit 150 mln pikseli analizy HD; zmniejsz DPI.')
     halo=tolerance+8;added=removed=0;rows=[];checked=0
     for y in range(0,H,tile):
         for x in range(0,W,tile):
             u,v=min(W,x+tile),min(H,y+tile);x0,y0=max(0,x-halo),max(0,y-halo);x1,y1=min(W,u+halo),min(H,v+halo)
-            A=render_gray_region(a,z,(x0,y0,x1,y1));B=render_gray_region(b,z,(x0,y0,x1,y1))
+            A=render_gray_region(a,z,(x0,y0,x1,y1),(W,H));B=render_gray_region(b,z,(x0,y0,x1,y1),(W,H))
             checked+=1
             if np.array_equal(A,B):continue
             ia,ib=E.ink(A),E.ink(B);ys=slice(y-y0,v-y0);xs=slice(x-x0,u-x0)
@@ -209,7 +212,10 @@ def hd_compare(data,dpi=400,tolerance=1):
     if any(p.suffix.casefold()!='.pdf' for p in paths):raise ValueError('Analiza HD dostępna dla dwóch PDF.')
     if meta['pairs'] or any(meta['ignores']):raise ValueError('Analiza HD całego arkusza wymaga braku par i masek.')
     if [fingerprint(p) for p in paths]!=meta['fingerprints']:raise ValueError('Pliki źródłowe zmieniły się.')
-    with fitz.open(str(paths[0])) as a,fitz.open(str(paths[1])) as b:
-        result=tiled_pages(a[int(specs[0].get('page',0))],b[int(specs[1].get('page',0))],int(dpi),int(tolerance))
+    import pypdfium2 as pdfium
+    with pdfium.PdfDocument(str(paths[0])) as a,pdfium.PdfDocument(str(paths[1])) as b:
+        pa=a[int(specs[0].get('page',0))];pb=b[int(specs[1].get('page',0))]
+        try:result=tiled_pages(pa,pb,int(dpi),int(tolerance))
+        finally:pa.close();pb.close()
     if [fingerprint(p) for p in paths]!=meta['fingerprints']:raise ValueError('Pliki źródłowe zmieniły się podczas analizy.')
     return result
