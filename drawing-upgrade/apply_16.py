@@ -975,3 +975,178 @@ replace('src/App.svelte',"""<div class:light class="app">
   <header>""","""  <header>""")
 replace('src/App.svelte',"""onclick={()=>tab=t}>{t}{#if t==='Wyniki'&&results.length}<span class="count">{results.length}</span>{/if}""","""onclick={()=>{if(t==='Wyniki'&&!results.length&&Object.keys(documentResults).length)browsePages();else tab=t;}}>{t}{#if t==='Wyniki'&&(results.length||Object.keys(documentResults).length)}<span class="count">{results.length||Object.keys(documentResults).length}</span>{/if}""")
 replace('src/App.svelte',"""onclick={browsePages}>⇄ <span>Przeglądaj strony</span>""","""onclick={browsePages}><span>{Object.keys(documentResults).length?'Wyniki wszystkich stron':'Przeglądaj strony'}</span>""")
+
+replace('src/App.svelte',"""  async function drop(paths){if(busy||!paths.length)return;await task('Wczytywanie rysunków…',async()=>{let next=[...docs];if(paths.length>=2){next[0]=await loadOne(0,paths[0]);next[1]=await loadOne(1,paths[1]);}else{let i=!next[0]?0:1;next[i]=await loadOne(i,paths[0]);}docs=next;clearAreas();tab='Porównanie';status='Wczytano rysunki z przeciągnięcia.';});}""","""  function orderedRevisions(paths){
+    const labels=paths.map(path=>path.split(/[\\\\/]/).at(-1).toLowerCase().split(/[^\\p{L}]+/u));
+    const older=labels.map(words=>words.some(w=>['stary','stara','old','before'].includes(w)));
+    const newer=labels.map(words=>words.some(w=>['nowy','nowa','new','after'].includes(w)));
+    return older[1]&&!older[0]&&newer[0]&&!newer[1]?[paths[1],paths[0]]:paths;
+  }
+  async function drop(paths,fromDrop=false){
+    if(busy||documentBusy||revisionLoading||!paths.length)return;
+    let loaded=false;
+    await task('Wczytywanie rysunków…',async()=>{
+      const next=[...docs];
+      if(paths.length>=2){
+        const [first,second]=fromDrop?orderedRevisions(paths.slice(0,2)):paths;
+        next[0]=await loadOne(0,first);
+        next[1]=await loadOne(1,second);
+      }else{
+        const i=next[0]?1:0;
+        next[i]=await loadOne(i,paths[0]);
+      }
+      docs=next;clearAreas();tab='Porównanie';status='Wczytano pliki.';loaded=true;
+    });
+    if(loaded&&fromDrop&&paths.length===2)await runPrimary();
+  }
+  async function swapRevisions(recompare=false){
+    if(!ready||busy||documentBusy||revisionLoading)return;
+    docs=[docs[1],docs[0]];
+    clearAreas();tab='Porównanie';error='';status='Zamieniono starą i nową rewizję.';
+    if(recompare)await runPrimary();
+  }""")
+replace('src/App.svelte',"if(e.payload.type==='drop')drop(e.payload.paths)","if(e.payload.type==='drop')drop(e.payload.paths,true)")
+replace('src/App.svelte',"""  let importantOnly=$state(false), reportSelection=$state({});""","""  let importantOnly=$state(false), reportSelection=$state({});
+  const reviewBookmarkKey='ds-last-revision-review-v1';
+  function readReviewBookmark(){
+    try{
+      const data=JSON.parse(localStorage.getItem(reviewBookmarkKey));
+      return data?.docs?.length===2&&data?.target?data:null;
+    }catch{return null;}
+  }
+  let reviewBookmark=$state(readReviewBookmark()), reviewIndex=$state(-1);
+  let guidedChanges=$derived.by(()=>{
+    if(!pageSuggestions)return [];
+    const queue=[];
+    for(const [index,pair] of pageSuggestions.pairs.entries()){
+      const result=documentResults[index];
+      if(!result||result.error)continue;
+      for(const row of result.located){
+        const priority=row.category==='Możliwy wymiar'?0:row.category==='Oznaczenie spoiny'?3:2;
+        queue.push({a:pair.a,b:pair.b,row,priority,id:JSON.stringify([pair.a,pair.b,row])});
+      }
+      for(const [i,hint] of result.geometry.entries()){
+        if(!hint)continue;
+        queue.push({a:pair.a,b:pair.b,priority:1,
+                    id:JSON.stringify([pair.a,pair.b,i,hint]),
+                    geometry:result.previews[i],description:`${result.names[i]||'Rzut '+(i+1)} · ${hint}`});
+      }
+    }
+    return queue.sort((a,b)=>a.priority-b.priority||a.a-b.a);
+  });
+  function closeRevisionDetail(){
+    revisionFocus=null;
+    reviewIndex=-1;
+  }
+  function rememberReview(target){
+    const snapshot={
+      docs:docs.map(d=>({path:d.path,page:d.page,dpi:d.dpi,fingerprint:d.fingerprint})),
+      settings:$state.snapshot(settings),sheetSetups:$state.snapshot(sheetSetups),
+      detailed:detailedPages,target
+    };
+    reviewBookmark=snapshot;
+    try{localStorage.setItem(reviewBookmarkKey,JSON.stringify(snapshot));}catch{}
+  }
+  async function openGuidedChange(index){
+    const item=guidedChanges[index];
+    if(!item||documentBusy||revisionLoading)return;
+    if(item.geometry){
+      revisionFocus={images:[item.geometry],description:item.description,
+                     docs:[{page:item.a},{page:item.b}],geometry:true};
+    }else{
+      const opened=await showRevisionDetail(item.a,item.b,item.row);
+      if(!opened)return;
+    }
+    reviewIndex=index;
+    rememberReview(item.id);
+  }
+  let resumeIndex=$derived(reviewBookmark&&docs.every((doc,i)=>doc?.fingerprint===reviewBookmark.docs[i].fingerprint)
+    ?guidedChanges.findIndex(item=>item.id===reviewBookmark.target):-1);
+  async function resumeReview(){
+    if(!reviewBookmark||busy||documentBusy||revisionLoading)return;
+    if(resumeIndex>=0){
+      await browsePages();
+      await openGuidedChange(resumeIndex);
+      return;
+    }
+    const saved=$state.snapshot(reviewBookmark);
+    let loaded=false;
+    await task('Wznawianie przeglądu…',async()=>{
+      const next=await Promise.all(saved.docs.map((d,i)=>loadOne(i,d.path,d.page,d.dpi)));
+      if(next.some((doc,i)=>doc.fingerprint!==saved.docs[i].fingerprint)){
+        throw Error('Pliki zmieniły się od ostatniego przeglądu. Wczytaj je ponownie.');
+      }
+      docs=next;settings={...settings,...saved.settings};clearAreas();tab='Porównanie';
+      sheetSetups=saved.sheetSetups||{};detailedPages=!!saved.detailed;loaded=true;
+    });
+    if(!loaded)return;
+    await runPrimary();
+    const index=guidedChanges.findIndex(item=>item.id===saved.target);
+    if(index>=0)await openGuidedChange(index);
+    else status='Porównano dokumenty. Poprzedniej zmiany nie udało się odnaleźć w wynikach.';
+  }""")
+replace('src/App.svelte',"""      revisionFocus={...entry,...data,key};
+    }catch(e){error=String(e);}
+    finally{revisionLoading=false;}""","""      revisionFocus={...entry,...data,key};
+      return true;
+    }catch(e){error=String(e);return false;}
+    finally{revisionLoading=false;}""")
+replace('src/App.svelte',"""  function globalKey(e){
+    if((e.ctrlKey""","""  function globalKey(e){
+    if(revisionFocus&&reviewIndex>=0&&['ArrowLeft','ArrowRight'].includes(e.key)
+        &&!e.target?.matches?.('input,textarea,select,[contenteditable]')){
+      e.preventDefault();
+      openGuidedChange(reviewIndex+(e.key==='ArrowRight'?1:-1));return;
+    }
+    if((e.ctrlKey""")
+replace('src/App.svelte',"""closePageBrowser();scaledViews=[];documentResults={};sheetSetups={};reportSelection={};revisionFocus=null;""","""closePageBrowser();scaledViews=[];documentResults={};sheetSetups={};reportSelection={};closeRevisionDetail();""")
+replace('src/App.svelte',"""aria-label="Fragmenty zmiany" use:openViewDialog onclose={()=>revisionFocus=null}""","""aria-label="Fragmenty zmiany" use:openViewDialog oncancel={e=>{if(revisionLoading)e.preventDefault();}} onclose={closeRevisionDetail}""")
+replace('src/App.svelte',"""      <b>{revisionFocus.description}</b>
+      <button onclick={()=>{""","""      <b>{revisionFocus.description}</b>
+      <span>A {revisionFocus.docs[0].page+1} / B {revisionFocus.docs[1].page+1}</span>
+      {#if reviewIndex>=0}
+        <button disabled={revisionLoading||reviewIndex===0} onclick={()=>openGuidedChange(reviewIndex-1)}>‹ Poprzednia</button>
+        <span class="guided-count" aria-live="polite">{reviewIndex+1} / {guidedChanges.length}</span>
+        <button disabled={revisionLoading||reviewIndex===guidedChanges.length-1} onclick={()=>openGuidedChange(reviewIndex+1)}>Następna ›</button>
+      {/if}
+      {#if !revisionFocus.geometry}<button onclick={()=>{""")
+replace('src/App.svelte',"""      }}>{reportSelection[revisionFocus.key]?'Usuń z raportu PDF':'Dodaj do raportu PDF'}</button>
+      <form method="dialog"><button>Zamknij · Esc</button></form>
+    </div>
+    {#if revisionFocus.rects.some""","""      }}>{reportSelection[revisionFocus.key]?'Usuń z raportu PDF':'Dodaj do raportu PDF'}</button>{/if}
+      <form method="dialog"><button disabled={revisionLoading}>Zamknij · Esc</button></form>
+    </div>
+    {#if revisionFocus.geometry}
+      <img class="guided-geometry" src={revisionFocus.images[0]} alt="Różnice całego rzutu"/>
+    {:else}
+    {#if revisionFocus.rects.some""")
+replace('src/App.svelte',"""      </figure>{/each}
+    </div>
+  </dialog>
+{/if}
+{#if pageBrowser}""","""      </figure>{/each}
+    </div>
+    {/if}
+  </dialog>
+{/if}
+{#if pageBrowser}""")
+replace('src/App.svelte',"""      <b>Przegląd stron · {pageSuggestions.pairs.length} par</b>""","""      <b>Przegląd stron · {pageSuggestions.pairs.length} par</b>
+      <button disabled={documentBusy||revisionLoading} onclick={()=>swapRevisions(true)}>Zamień A/B</button>
+      {#if guidedChanges.length}<button class="primary" disabled={documentBusy||revisionLoading} onclick={()=>openGuidedChange(Math.max(0,resumeIndex))}>{resumeIndex>=0?'Kontynuuj przegląd':'Zacznij przegląd'}</button>{/if}""")
+replace('src/App.svelte',"""    {#if documentBusy||Object.keys(documentResults).length}<div role="status">{status}</div>{/if}""","""    <div class="revision-source-labels"><span>A · {docs[0]?.name}</span><span>B · {docs[1]?.name}</span></div>
+    {#if documentBusy||Object.keys(documentResults).length}<div role="status">{status}</div>{/if}""")
+replace('src/App.svelte',"""<div class="header-right"><button disabled={busy||!docs.some(Boolean)}""","""<div class="header-right">
+  {#if reviewBookmark}<button disabled={busy||documentBusy} onclick={resumeReview}>Wznów przegląd</button>{/if}
+  <button disabled={busy||!docs.some(Boolean)}""")
+replace('src/App.svelte',"""title="Ctrl+Enter">{multiPagePdf?'Porównaj cały PDF':'Porównaj rewizje'}</button>
+      </div>""","""title="Ctrl+Enter">{multiPagePdf?'Porównaj cały PDF':'Porównaj rewizje'}</button>
+        {#if ready}<button class="swap-revisions" disabled={busy||pointMode||viewTarget!==null} onclick={()=>swapRevisions()}>Zamień A/B</button>{/if}
+      </div>""")
+with Path('src/style.css').open('a',encoding='utf-8') as f:
+    f.write("""
+.comparison-primary .swap-revisions{margin-top:5px;min-height:32px}
+.guided-geometry{width:100%;min-height:0;flex:1;object-fit:contain}
+.detail-toolbar .guided-count{margin-right:0;font-variant-numeric:tabular-nums}
+.revision-source-labels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;font-size:12px;color:var(--muted)}
+.revision-source-labels span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+""")
