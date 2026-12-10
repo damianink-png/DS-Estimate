@@ -1233,3 +1233,176 @@ replace('src/App.svelte',"""      <form method="dialog"><button disabled={docume
         {stopDocument?'Kończenie arkusza…':'Zatrzymaj po tym arkuszu'}
       </button>{/if}
       <form method="dialog"><button disabled={documentBusy}>Zamknij · Esc</button></form>""")
+
+replace('vector_engine.py',"def compare_items(ia,ib,base,tol,name,notes=''):", """def cad_circle_pairs(a,b,tolerance):
+    cell=max(tolerance,1e-8)
+    def circles(items):
+        return [(i,x['cad']) for i,x in enumerate(items) if 'diameter' in x.get('cad',{})]
+    grid={}
+    for j,c in circles(b):
+        x,y=np.floor(np.asarray(c['center'])/cell).astype(int)
+        grid.setdefault((c['layer'],x,y),[]).append((j,c))
+    candidates,reverse={},{}
+    for i,c in circles(a):
+        x,y=np.floor(np.asarray(c['center'])/cell).astype(int)
+        for dx in (-1,0,1):
+            for dy in (-1,0,1):
+                for j,d in grid.get((c['layer'],x+dx,y+dy),()):
+                    if np.linalg.norm(np.asarray(c['center'])-d['center'])<=cell:
+                        candidates.setdefault(i,[]).append(j)
+                        reverse.setdefault(j,[]).append(i)
+    return {i:js[0] for i,js in candidates.items() if len(js)==1 and len(reverse[js[0]])==1
+            and abs(a[i]['cad']['diameter']-b[js[0]]['cad']['diameter'])>tolerance}
+
+
+def compare_items(ia,ib,base,tol,name,notes='',cad_tol=None,cad_unit=''):""")
+replace('vector_engine.py',"""        changes.append(dict(x=x,y=y,w=u-x,h=v-y,added=int(b is not None),removed=int(a is not None),type=kind,old=a['text'] if a else '',new=b['text'] if b else ''))""","""        change=dict(x=x,y=y,w=u-x,h=v-y,added=int(b is not None),removed=int(a is not None),
+                    type=kind,old=a['text'] if a else '',new=b['text'] if b else '')
+        if cad_tol is not None:
+            change['cad']=[i.get('cad') if i else None for i in (a,b)]
+            if kind=='Zmieniono średnicę okręgu':
+                change['old'],change['new']=[f"Ø{i['cad']['diameter']:.6g} {cad_unit}" for i in (a,b)]
+        changes.append(change)""")
+replace('vector_engine.py',"""    moved={}; moved_used=set()""","""    edited=cad_circle_pairs(A,B,cad_tol) if cad_tol is not None else {}
+    used.update(edited.values())
+    moved={}; moved_used=set()""")
+replace('vector_engine.py',"""if obj['kind'] in ('l','c'):ga.setdefault(sig(obj),[]).append(i)""","""if obj['kind'] in ('l','c') and i not in edited:ga.setdefault(sig(obj),[]).append(i)""")
+replace('vector_engine.py',"""if obj['kind'] in ('l','c'):gb.setdefault(sig(obj),[]).append(j)""","""if obj['kind'] in ('l','c') and j not in used:gb.setdefault(sig(obj),[]).append(j)""")
+replace('vector_engine.py',"""        if i in moved:
+            record""","""        if i in edited:
+            record(a,B[edited[i]],'Zmieniono średnicę okręgu')
+        elif i in moved:
+            record""")
+replace('src/App.svelte',"""<b>{c.type}</b>{#if c.old||c.new}""","""<b>{c.type}</b>{#if c.cad}
+  <small>{c.cad.map((item,i)=>item?`${i?'B':'A'} · ${item.type} · ${item.layer}`:'').filter(Boolean).join(' → ')}</small>
+{/if}{#if c.old||c.new}""")
+
+replace('src/App.svelte',"import { onMount } from 'svelte';","import { onMount, tick } from 'svelte';")
+replace('src/App.svelte',"""  async function showRevisionDetail(a,b,row){""","""  let panelDetail=$state(null), categoryFilter=$state('Wszystkie');
+  const revisionCategories=['Wszystkie','Geometria','Wymiary i opisy','BOM','Tabliczka'];
+  let revisionPanelRows=$derived.by(()=>{
+    if(!pageSuggestions)return [];
+    return pageSuggestions.pairs.flatMap((pair,index)=>{
+      const report=documentResults[index];
+      if(!report||report.error)return [];
+      const sheet=`A ${pair.a+1} / B ${pair.b+1}`;
+      const rows=report.located.map((change,j)=>({category:'Wymiary i opisy',sheet,pair,change,
+        text:`${change.category} · ${change.old||'—'} → ${change.new||'—'}`,id:`text-${index}-${j}`}));
+      const graphics=report.results.slice(0,1+report.previews.length).flatMap((result,j)=>
+        result.added||result.removed?[{category:'Geometria',sheet,
+          text:j?(report.geometry[j-1]||report.names[j-1]||result.name):'Różnice na arkuszu',
+          anchor:j?`revision-geometry-${index}-${j}`:`revision-output-${index}`,id:`geo-${index}-${j}`}]:[]);
+      const metadata=report.annotations.flatMap((annotation,j)=>{
+        if(annotation.fields)return [];
+        const category=/tablicz|numer rysunku|^rewizja$|^materiał$|^skala$/i.test(annotation.field)?'Tabliczka':'Wymiary i opisy';
+        return [{category,sheet,text:`${annotation.field} · ${annotation.old||'—'} → ${annotation.new||'—'}`,
+                 anchor:`revision-metadata-${index}-${j}`,id:`meta-${index}-${j}`}];
+      });
+      const bom=report.annotations.filter(a=>a.fields);
+      return [...rows,...graphics,...metadata,...(bom.length?[{category:'BOM',sheet,
+               text:`Zestawienie części · ${bom.length} zmian`,anchor:`revision-bom-${index}`,id:`bom-${index}`}]:[])];
+    });
+  });
+  async function openPanelRow(row){
+    if(row.change){
+      const succeeded=await showRevisionDetail(row.pair.a,row.pair.b,row.change,true);
+      if(!succeeded)return;
+      await tick();
+      document.getElementById('revision-panel-detail')?.scrollIntoView({block:'start'});
+    }else{
+      if(importantOnly){importantOnly=false;await tick();}
+      const item=document.getElementById(row.anchor);
+      if(!item)return;
+      if(item.tagName==='DETAILS')item.open=true;
+      for(let node=item.parentElement?.closest('details');node;node=node.parentElement?.closest('details'))node.open=true;
+      item.scrollIntoView({block:'start'});
+    }
+  }
+  async function showRevisionDetail(a,b,row,inline=false){""")
+replace('src/App.svelte',"""      revisionFocus={...entry,...data,key};
+      return true;""","""      if(inline)panelDetail={...entry,...data,key};else revisionFocus={...entry,...data,key};
+      return true;""")
+replace('src/App.svelte',"""reportSelection={};reviewTarget=null;closeRevisionDetail();""","""reportSelection={};reviewTarget=null;panelDetail=null;categoryFilter='Wszystkie';closeRevisionDetail();""")
+replace('src/App.svelte',"""    documentResults={};reportSelection={};""","""    documentResults={};reportSelection={};panelDetail=null;categoryFilter='Wszystkie';""")
+replace('src/App.svelte',"""    <div class="page-browser-scroll" tabindex="0" role="region" aria-label="Przewijane strony rysunków">""","""    <div class="revision-browser-layout" class:has-revision-panel={revisionPanelRows.length>0}>
+    {#if revisionPanelRows.length}
+      <aside class="revision-change-panel" aria-label="Lista zmian rewizji">
+        <b>Lista zmian</b>
+        <label>Kategoria <select aria-label="Kategoria zmian" bind:value={categoryFilter}>
+          {#each revisionCategories as category}
+            <option value={category}>{category}</option>
+          {/each}
+        </select></label>
+        <div class="revision-change-items">
+          {#each revisionPanelRows.filter(r=>categoryFilter==='Wszystkie'||r.category===categoryFilter) as row (row.id)}
+            <button disabled={revisionLoading||documentBusy} onclick={()=>openPanelRow(row)}>
+              <small>{row.sheet} · {row.category}</small><span>{row.text}</span>
+            </button>
+          {:else}<p>Brak zmian w tej kategorii.</p>
+          {/each}
+        </div>
+      </aside>
+    {/if}
+    <div class="page-browser-scroll" tabindex="0" role="region" aria-label="Przewijane strony rysunków">
+      {#if panelDetail}
+        <section class="page-browser-row revision-inline" id="revision-panel-detail">
+          <div class="detail-toolbar">
+            <b>{panelDetail.description}</b><span>A {panelDetail.docs[0].page+1} / B {panelDetail.docs[1].page+1}</span>
+            <button onclick={()=>{
+              const {key,images,...entry}=panelDetail;
+              if(reportSelection[key])delete reportSelection[key];else reportSelection[key]=entry;
+            }}>{reportSelection[panelDetail.key]?'Usuń z raportu PDF':'Dodaj do raportu PDF'}</button>
+            <button onclick={()=>panelDetail=null}>Zamknij fragment</button>
+          </div>
+          <div class="page-browser-images">
+            {#each panelDetail.images as src,j}<div class="page-browser-image">
+              <img {src} alt={j?'Fragment nowej rewizji':'Fragment starej rewizji'}/>
+            </div>{/each}
+          </div>
+        </section>
+      {/if}""")
+replace('src/App.svelte',"""            <details class="metadata" open>
+              <summary>Wynik""","""            <details class="metadata" id={'revision-output-'+index} open>
+              <summary>Wynik""")
+replace('src/App.svelte',"""<details><summary>{report.geometry[j-1]||`Pokaż różnice rzutu ${j}`}</summary>""","""<details id={`revision-geometry-${index}-${j}`}><summary>{report.geometry[j-1]||`Pokaż różnice rzutu ${j}`}</summary>""")
+replace('src/App.svelte',"""                <details><summary>Dane techniczne i zestawienie części</summary>""","""                <details><summary>Dane techniczne i zestawienie części</summary>
+                  {#if report.annotations.some(a=>a.fields)}
+                    <details id={'revision-bom-'+index}><summary>Pozycje zestawienia</summary>
+                      <table class="revision-bom-table"><thead><tr><th>Pozycja</th><th>Status</th><th>Stara rewizja</th><th>Nowa rewizja</th></tr></thead>
+                        <tbody>{#each report.annotations.filter(a=>a.fields) as part}
+                          <tr><td>{part.field}</td><td>{part.status}</td><td>{part.old||'—'}</td><td>{part.new||'—'}</td></tr>
+                        {/each}</tbody>
+                      </table>
+                    </details>
+                  {/if}""")
+replace('src/App.svelte',"""                  {#each report.annotations.filter(row=>!row.fields) as row}
+                    {#if !importantOnly||!row.field.includes('tabliczce')}
+                      <p><b>{row.field}</b> {row.old||'—'} → {row.new||'—'}</p>
+                    {/if}
+                  {/each}""","""                  {#each report.annotations as row,j}
+                    {#if !row.fields&&(!importantOnly||!row.field.includes('tabliczce')||categoryFilter==='Tabliczka')}
+                      <p id={`revision-metadata-${index}-${j}`}><b>{row.field}</b> {row.old||'—'} → {row.new||'—'}</p>
+                    {/if}
+                  {/each}""")
+replace('src/App.svelte',"""    </div>
+  </dialog>
+{/if}
+{#if allOpen}""","""    </div>
+    </div>
+  </dialog>
+{/if}
+{#if allOpen}""")
+with Path('src/style.css').open('a',encoding='utf-8') as f:
+    f.write("""
+.revision-browser-layout{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-height:0}
+.revision-browser-layout.has-revision-panel{grid-template-columns:minmax(200px,285px) minmax(0,1fr);gap:10px}
+.revision-change-panel{border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;gap:8px;min-height:0;padding:10px}
+.revision-change-panel label{display:flex;gap:6px;align-items:center}
+.revision-change-items{display:grid;gap:5px;align-content:start;overflow:auto}
+.revision-change-items button{display:grid;gap:3px;text-align:left;padding:7px;overflow-wrap:anywhere}
+.revision-change-items small{color:var(--muted)}
+.revision-inline{min-height:0}
+.revision-bom-table{width:100%;border-collapse:collapse;overflow-wrap:anywhere}
+.revision-bom-table th,.revision-bom-table td{text-align:left;vertical-align:top;padding:6px;border-bottom:1px solid var(--line)}
+@media(max-width:740px){.revision-browser-layout.has-revision-panel{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(100px,28vh) minmax(0,1fr)}}
+""")

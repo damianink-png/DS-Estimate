@@ -45,11 +45,11 @@ def category(a,b):
     if re.search(r'[Ø⌀]|\d',t):return 'Tekst – możliwy wymiar / tolerancja'
     return 'Zmiana tekstu'
 
-def cad_items(doc,page):
+def cad_items(doc,page,drawing=None):
     """Native WCS model/layout entities; use millimetres when $INSUNITS known."""
     from ezdxf import disassemble, units
     from ezdxf.path import make_path
-    drawing=E.read_cad(doc.path); lay=drawing.layout(doc.pages[page])
+    drawing=drawing or E.read_cad(doc.path); lay=drawing.layout(doc.pages[page])
     unit=int(drawing.units); mm=units.conversion_factor(unit,4) if unit in range(1,21) else None
     scale=mm or 1.
     items=[]; unsupported={}; nonplanar=0
@@ -58,13 +58,17 @@ def cad_items(doc,page):
         p=np.asarray([tuple(q) for q in pts],float)
         if p.ndim!=2 or len(p)<2 or not np.isfinite(p).all():return
         if p.shape[1]>=3 and np.ptp(p[:,2])>1e-6:nonplanar+=1
-        items.append(dict(kind=kind,pts=p[:,:2]*scale,w=width,text=text,style=style))
+        items.append(dict(kind=kind,pts=p[:,:2]*scale,w=width,text=text,style=style,cad=cad))
     def skip(k):unsupported[k]=unsupported.get(k,0)+1
     for ent in disassemble.recursive_decompose(lay):
         k=ent.dxftype()
         try:
             d=ent.dxf
             style=(str(d.get('layer','0')),int(d.get('color',256)),str(d.get('linetype','BYLAYER')),int(d.get('lineweight',-1)))
+            cad=dict(type=k,layer=style[0])
+            if k=='CIRCLE' and ent.ocs().uz.isclose((0,0,1)):
+                cad.update(diameter=float(d.radius)*2*scale,
+                           center=[float(v)*scale for v in tuple(d.center)[:2]])
             if k=='LINE':add('l',[d.start,d.end],style=style)
             elif k in ('ARC','CIRCLE','ELLIPSE','LWPOLYLINE','POLYLINE','SPLINE'):
                 path=make_path(ent)
@@ -86,9 +90,33 @@ def cad_items(doc,page):
         except Exception:skip(k)
     return items,mm,unsupported,nonplanar
 
+def cad_references(drawing, source):
+    from pathlib import PureWindowsPath
+    refs=[]
+    for layout in drawing.blocks:
+        block=layout.block
+        if not int(block.dxf.get('flags',0)) & 12:
+            continue
+        path=str(block.dxf.get('xref_path','')).strip()
+        win=PureWindowsPath(path)
+        # Shared locations may not be reachable and should not block analysis.
+        if not path or win.drive or path.startswith(('/', '\\')):
+            status='Ścieżka zewnętrzna – do sprawdzenia'
+        else:
+            local=Path(source).parent/Path(path.replace('\\','/'))
+            status='Plik dostępny lokalnie – zawartość poza analizą' if local.is_file() else 'Brak pliku względem rysunku'
+        refs.append((block.dxf.name,path,status))
+    return refs
+
+
 def cad_compare(docs,pages,tol_mm):
-    (a,ua,sa,za),(b,ub,sb,zb)=[cad_items(d,i) for d,i in zip(docs,pages)]
-    if not a and not b:raise ValueError('Nie rozpoznano obsługiwanej geometrii CAD.')
+    drawings=[E.read_cad(d.path) for d in docs]
+    (a,ua,sa,za),(b,ub,sb,zb)=[cad_items(d,i,drawing) for d,i,drawing in zip(docs,pages,drawings)]
+    refs=[f"{label} · {name} ({path or 'brak ścieżki'}): {status}"
+          for label,d,drawing in zip(('A','B'),docs,drawings)
+          for name,path,status in cad_references(drawing,d.path)]
+    ref_note=' • Xref: '+'; '.join(refs) if refs else ''
+    if not a and not b:raise ValueError('Nie rozpoznano obsługiwanej geometrii CAD.'+ref_note)
     if (ua is None)!=(ub is None):raise ValueError('Jednostki jednego CAD są nieznane. Porównanie wektorowe wstrzymano.')
     # Same coordinate system and scale for both, no independent fit.
     pts=np.vstack([i['pts'] for i in a+b]);lo=pts.min(0);hi=pts.max(0);z=min(16.,2000./max(1.,float(max(hi-lo))))
@@ -100,7 +128,8 @@ def cad_compare(docs,pages,tol_mm):
     # Match at geometric precision even on a large drawing; raster is merely a display.
     note='WCS, wspólna skala; '+('mm' if ua is not None else 'jednostki nieznane – tolerancja w jednostkach CAD')
     if sa or sb or za or zb:note+='; NIEPEŁNE: A '+str(sa)+', B '+str(sb)+f'; nieplanarne {za}/{zb}'
-    r=V.compare_items(A,B,base,max(1e-8,tol_mm*z),'Wektor – CAD',note)
+    note+=ref_note
+    r=V.compare_items(A,B,base,max(1e-8,tol_mm*z),'Wektor – CAD',note,cad_tol=tol_mm,cad_unit='mm' if ua is not None else 'j. CAD')
     return r,note
 
 def tesseract():

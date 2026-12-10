@@ -65,7 +65,9 @@ def bom_changes(docs,pages):
             new = {'Pozycja':new_pos, **new}
         columns = [k for k in dict.fromkeys((*old, *new)) if old.get(k,'')!=new.get(k,'')]
         if columns:
-            result.append({'field':label,
+            status = ('Dodano' if not old else 'Usunięto' if not new
+                      else 'Przenumerowano' if old_pos!=new_pos else 'Zmieniono')
+            result.append({'field':label,'status':status,
                            'old':' | '.join(f'{k}: {old[k]}' for k in columns if old.get(k)),
                            'new':' | '.join(f'{k}: {new[k]}' for k in columns if new.get(k)),
                            'fields':[dict(name=k,old=old.get(k,''),new=new.get(k,'')) for k in columns]})

@@ -166,3 +166,20 @@ def test_bundled_dwg_roundtrip(tmp_path):
     docs=[E.open_document(p) for p in paths]
     r,n=A.cad_compare(docs,[0,0],.05)
     assert r.added>0 and r.removed>0,(r.changes,n)
+
+
+def test_cad_reports_circle_diameter_and_missing_xref(tmp_path):
+    paths = [tmp_path/'a.dxf',tmp_path/'b.dxf']
+    for path,radius in zip(paths,(6,7)):
+        drawing=ezdxf.new(units=4)
+        drawing.layers.new('OTWORY')
+        drawing.modelspace().add_circle((20,30),radius,dxfattribs={'layer':'OTWORY'})
+        drawing.add_xref_def('missing.dwg','PODKLAD')
+        drawing.saveas(path)
+    docs=[E.open_document(path) for path in paths]
+    result,note=A.cad_compare(docs,[0,0],.05)
+    assert len(result.changes)==1
+    change=result.changes[0]
+    assert (change['type'],change['old'],change['new'])==('Zmieniono średnicę okręgu','Ø12 mm','Ø14 mm')
+    assert all(side['layer']=='OTWORY' and side['type']=='CIRCLE' for side in change['cad'])
+    assert 'missing.dwg' in note and 'Brak pliku względem rysunku' in note

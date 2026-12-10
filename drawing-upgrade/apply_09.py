@@ -27,7 +27,7 @@ replace('advanced.py','    return items,mm,unsupported,nonplanar','    from refi
 # CAD matching tolerance for paths is geometric; text is always kept.
 # Improve technical categorization for callers using ADV.category directly.
 replace('advanced.py','def category(a,b):','def _legacy_category(a,b):')
-replace('advanced.py','def cad_items(doc,page):','from refine import category\n\ndef cad_items(doc,page):')
+replace('advanced.py','def cad_items(doc,page,drawing=None):','from refine import category\n\ndef cad_items(doc,page,drawing=None):')
 replace('engine.py',"    quality,name,M=best; M=M.copy(); M[:,2]/=scale", """    # Extra rigid residual candidate, never accept unless independently better.
     # No extra interpolation during final comparison; compose the two transforms.
     if .45<=best[0]<.995:
