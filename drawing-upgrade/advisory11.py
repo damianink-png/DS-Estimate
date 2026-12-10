@@ -3,7 +3,7 @@ import re
 import cv2,numpy as np
 import engine as E
 
-def bom_rows(path,index):
+def bom_rows(path,index,cell_rows=None):
     import pymupdf
     out={};ambiguous=set()
     with pymupdf.open(path) as d:
@@ -21,7 +21,8 @@ def bom_rows(path,index):
                 if pos is None or qty is None:continue
                 columns = [(j, ' '.join(v.split())) for j, v in enumerate(row) if v and v.strip()]
                 part = next((j for j,k in enumerate(keys) if k in ('partno','partnumber','numerczęści')), None)
-                for r in rows[i+1:]:
+                table_rows = table.rows if cell_rows is not None else None
+                for row_index,r in enumerate(rows[i+1:], start=i+1):
                     if len(r)<=max(pos,qty) or not re.fullmatch(r'\d+(?:[.,]\d+)?', str(r[qty] or '').strip()):continue
                     key=str(r[pos] or '').strip()
                     if not re.fullmatch(r'\d+[a-zA-Z]?',key) or (part is not None and not str(r[part] or '').strip()):continue
@@ -31,12 +32,17 @@ def bom_rows(path,index):
                         while f'{key}#{n}' in out:
                             n+=1
                         key=f'{key}#{n}'
+                    if cell_rows is not None:
+                        cells = table_rows[row_index].cells
+                        cell_rows[key] = [(str(r[j]).strip(), cells[j]) for j,_ in columns
+                                          if j < len(r) and cells[j] and r[j]]
                     out[key]={label:' '.join(str(r[j] or '').split()) for j,label in columns if j!=pos and j<len(r)}
                 break
     return out,ambiguous
 
-def bom_changes(docs,pages):
-    (a,x),(b,y)=[bom_rows(d.path,i) for d,i in zip(docs,pages)]
+def bom_changes(docs,pages,located_cells=None):
+    cell_rows = [{}, {}] if located_cells is not None else [None, None]
+    (a,x),(b,y)=[bom_rows(d.path,i,rows) for d,i,rows in zip(docs,pages,cell_rows)]
     if not a or not b:return [],'BOM: brak jednoznacznej tabeli w obu PDF; nie oceniono zgodności.'
     def part_index(rows):
         index = {}
@@ -57,6 +63,11 @@ def bom_changes(docs,pages):
                     if pos.split('#')[0] not in x|y)
     result = []
     for old_pos,new_pos,old,new in sorted(compared, key=lambda row: (int(re.match(r'\d+',row[1])[0]),row[1])):
+        if located_cells is not None:
+            for side,(pos,fields) in enumerate(((old_pos,old),(new_pos,new))):
+                if fields:
+                    for text,box in cell_rows[side][pos]:
+                        located_cells[side].setdefault(text, []).append(box)
         old_pos, new_pos = old_pos.split('#')[0], new_pos.split('#')[0]
         label = 'BOM poz. '+new_pos
         if old_pos != new_pos:

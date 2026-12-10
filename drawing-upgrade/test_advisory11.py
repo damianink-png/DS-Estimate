@@ -45,7 +45,7 @@ def test_scan_auxiliary_preserves_full_result(tmp_path):
 def test_bom_uses_stable_part_number_when_position_changes(monkeypatch):
     first = {'26': {'Part No.':'PART-A', 'Finish':'Paint'}}
     second = {'4': {'Part No.':'PART-A', 'Finish':'NA'}, '26': {'Part No.':'PART-B'}}
-    monkeypatch.setattr(A, 'bom_rows', lambda path,_: (first if path==1 else second, set()))
+    monkeypatch.setattr(A, 'bom_rows', lambda path,_,cells: (first if path==1 else second, set()))
     from types import SimpleNamespace
     rows,_ = A.bom_changes([SimpleNamespace(path=1),SimpleNamespace(path=2)],[0,0])
     assert [r['field'] for r in rows] == ['BOM poz. 26 → 4','BOM poz. 26']
@@ -60,3 +60,19 @@ def test_view_caption_description_takes_precedence_over_reused_label():
     new = {'A-A': ('1:4',box,'hollow square profile'),
            'B-B': ('1:4',box,'corner plate')}
     assert A.match_view_captions(old,new)==[('C-C','A-A',True)]
+
+def test_bom_quantity_is_not_reported_as_a_drawing_dimension(tmp_path):
+    paths = [tmp_path/'a.pdf', tmp_path/'b.pdf']
+    for path, value in zip(paths, (100, 105)):
+        make_table(path, value)
+        with pymupdf.open(path) as pdf:
+            # The same literal value is also a real dimension outside the table.
+            pdf[0].insert_text((50, 180), str(value))
+            pdf.saveIncr()
+    data = process({'op':'compare_page', 'docs':[{'path':str(p)} for p in paths],
+                    'settings':{'auto':False,'autoViews':False,'dpi':100}}, tmp_path/'cache')
+    qty = [row for row in data['annotations'] if row['field'] == 'BOM poz. 1']
+    assert len(qty) == 1 and qty[0]['fields'] == [{'name':'QTY','old':'100','new':'105'}]
+    dims = [row for row in data['located'] if row['category'] == 'Możliwy wymiar']
+    assert [(row['old'], row['new']) for row in dims] == [('100', '105')]
+    assert dims[0]['rects'][0][1] > 150

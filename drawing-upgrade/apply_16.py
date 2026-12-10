@@ -672,7 +672,7 @@ replace('bridge.py',"""    if op=='compare_page':""","""    if op=='revision_exc
 replace('bridge.py',"names=[p[3] if len(p)>3 else '' for p in found],review=review,","names=[p[3] if len(p)>3 else '' for p in found],review=review,\n                        located=raster.get('located',[]),")
 replace('bridge.py',"""    if view_transforms:
         data['meta']['viewPoints']=view_points""","""    if req.get('locateChanges') and all(d.kind=='pdf' for d in docs):
-        data['located']=R12.located_pdf_changes(docs,[int(d.get('page',0)) for d in specs],imgs,raster,pairs,ignores)
+        data['located']=R12.located_pdf_changes(docs,[int(d.get('page',0)) for d in specs],imgs,raster,pairs,ignores,bom_cells)
     if view_transforms:
         data['meta']['viewPoints']=view_points""")
 replace('bridge.py',"""'scaledViews':[i for i,p in enumerate(found) if len(p)>4 and p[4]]},""","""'scaledViews':[i for i,p in enumerate(found) if len(p)>4 and p[4]],'locateChanges':True},""")
@@ -1529,3 +1529,7 @@ replace('src/App.svelte', """function clearAreas(){pendingReview=null;alignmentO
     documentResults={};documentOptions=null;sheetSetups={};reportSelection={};reviewTarget=null;
     panelDetail=null;categoryFilter='Wszystkie';pageThumbs={};pageThumbErrors={};pageSuggestions=null;
   }""")
+
+replace('bridge.py', '    annotations=[]\n', "    annotations=[]\n    bom_cells=[{},{}] if req.get('locateChanges') else None\n")
+replace('bridge.py', "bom,bomnote=AD11.bom_changes(docs,[int(d.get('page',0)) for d in specs])",
+        "bom,bomnote=AD11.bom_changes(docs,[int(d.get('page',0)) for d in specs],bom_cells)")

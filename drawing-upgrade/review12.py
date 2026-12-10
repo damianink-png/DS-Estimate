@@ -137,7 +137,7 @@ def nearby_label_pairs(left, right):
             yield left[ai][0], right[bi][0]
 
 
-def located_pdf_changes(docs, pages, images, rasters, pairs, ignores):
+def located_pdf_changes(docs, pages, images, rasters, pairs, ignores, bom_cells=None):
     """Match native numeric spans in aligned coordinates and locate weld IDs."""
     import pymupdf as fitz
 
@@ -150,6 +150,7 @@ def located_pdf_changes(docs, pages, images, rasters, pairs, ignores):
             page = pdf[index]
             factors = np.array([image.shape[1]/page.rect.width,image.shape[0]/page.rect.height])
             units.append(bool(re.search(r'(?:Measure|Jednostka)\s*:\s*mm\b', page.get_text(), re.I)))
+            cells = bom_cells[len(sides)] if bom_cells else {}
             rotation = page.rotation_matrix
             axes = np.array([[rotation.a, rotation.c], [rotation.b, rotation.d]])
             spans = []
@@ -162,7 +163,10 @@ def located_pdf_changes(docs, pages, images, rasters, pairs, ignores):
                         if not tags and not numbers.fullmatch(text) and not weld_size.fullmatch(text):
                             continue
                         rect = fitz.Rect(span['bbox'])*page.rotation_matrix
-                        center = np.array([(rect.x0+rect.x1)/2,(rect.y0+rect.y1)/2])*factors
+                        midpoint = (rect.tl + rect.br) * .5
+                        if not tags and any(midpoint in fitz.Rect(cell) for cell in cells.get(text, ())):
+                            continue
+                        center = np.array(midpoint)*factors
                         spans.append(dict(text=text,tags=tags,rect=list(rect),center=center,
                                           size=span['size'],color=span['color'],direction=direction))
             sides.append(spans)
