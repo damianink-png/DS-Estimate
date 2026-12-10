@@ -101,3 +101,36 @@ def test_legacy_cad_layout_order(tmp_path,monkeypatch):
         def layout(self,name):return [1,2] if name=='Model' else []
     monkeypatch.setattr(E,'read_cad',lambda p:OldCad())
     assert E.open_document(tmp_path/'legacy.dxf').pages==['Model','Layout1','Layout2']
+
+
+def test_manual_view_preview_and_saved_comparison(tmp_path):
+    a = np.full((120, 180), 255, np.uint8)
+    b = a.copy()
+    shape = np.full((32, 52), 255, np.uint8)
+    cv2.line(shape, (5, 6), (40, 23), 0, 2)
+    cv2.circle(shape, (38, 9), 4, 0, 2)
+    a[15:47, 20:72] = shape
+    b[40:92, 110:142] = np.rot90(shape)
+    paths = [tmp_path / 'a.png', tmp_path / 'b.png']
+    for path, image in zip(paths, (a, b)):
+        Image.fromarray(image).save(path)
+    spec = dict(
+        docs=[{'path': str(path)} for path in paths],
+        pairs=[[[15, 11, 76, 52], [106, 36, 147, 96]]],
+        viewPoints=[[[[25, 21], [60, 38]], [[116, 86], [133, 51]]]],
+        settings={'vector': False, 'tolerance': 0},
+    )
+    saved = process({'op': 'save_session', 'folder': str(tmp_path), 'spec': spec}, tmp_path)
+    restored = process({'op': 'load_session', 'path': saved['path']}, tmp_path)['spec']
+    assert restored == spec
+    data = process({'op': 'compare', **restored}, tmp_path)
+    result = data['results'][1]
+    assert result['method'] == 'wyrównanie ręczne'
+    assert result['added'] == result['removed'] == 0
+    assert data['meta']['viewPoints'] == spec['viewPoints']
+    preview = process({'op': 'preview_view', 'index': 0, **restored}, tmp_path)
+    layers = process({'op': 'result_layers', 'index': 1}, tmp_path)
+    assert preview['a'] == layers['a'] and preview['b'] == layers['b']
+    bad = {**spec, 'viewPoints': [[[[0, 0], [60, 38]], [[116, 86], [133, 51]]]]}
+    with pytest.raises(ValueError, match='Rzut 1:.*wewnątrz'):
+        process({'op': 'compare', **bad}, tmp_path)

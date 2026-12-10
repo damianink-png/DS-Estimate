@@ -193,3 +193,25 @@ def pdf_annotations(docs,pages):
                 if m:info[name]=m.group(1).strip()
             fields.append(info)
     return [{'field':k,'old':fields[0].get(k,''),'new':fields[1].get(k,'')} for k in sorted(fields[0].keys()|fields[1].keys()) if fields[0].get(k)!=fields[1].get(k)]
+
+
+def view_transform(pair, points, allow_scale):
+    """Validate full-sheet anchors and transform them to the two crop origins."""
+    from advanced import manual_transform
+
+    if not isinstance(points, list) or len(points) != 2:
+        raise ValueError('Wskaż po dwa punkty na każdym rzucie.')
+    local = []
+    for (x, y, u, v), anchors in zip(pair, points):
+        if not isinstance(anchors, list) or len(anchors) != 2:
+            raise ValueError('Wskaż po dwa punkty na każdym rzucie.')
+        try:
+            coords = np.asarray(anchors, dtype=float)
+        except (ValueError, TypeError) as exc:
+            raise ValueError('Nieprawidłowe współrzędne punktów.') from exc
+        if coords.shape != (2, 2) or not np.isfinite(coords).all() or (
+            (coords < [x, y]) | (coords >= [u, v])
+        ).any():
+            raise ValueError('Punkty muszą leżeć wewnątrz zaznaczenia rzutu.')
+        local.append(coords - [x, y])
+    return manual_transform(*local, allow_scale)

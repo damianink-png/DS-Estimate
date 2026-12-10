@@ -150,5 +150,16 @@ def test_mixed_selected_views(tmp_path):
     r=E.compare(imgs[0],imgs[1][50:H+50,50:W+50],name='Rzut 1',auto=False,tolerance=1)
     result,note=M.mixed_compare(docs,[0,0],imgs,r,100,.2,curves=True,region=region)
     assert result.name.endswith('Rzut 1') and result.added==result.removed==0,note
+    # Run the same pair through the bridge using differently padded crops.
+    pair = [[0, 0, W, H], [40, 45, W+60, H+50]]
+    anchors = [[[20, 20], [100, 100]], [[70, 70], [150, 150]]]
+    manual = process({
+        'op': 'compare', 'docs': [{'path': str(path)} for path in (cad, pdf)],
+        'settings': {'dpi': 100, 'vectorTolerance': .2},
+        'pairs': [pair], 'viewPoints': [anchors],
+    }, tmp_path / 'cache')
+    vector = next(r for r in manual['results'] if r['name'].startswith('Odcinki PDF/CAD'))
+    assert manual['results'][1]['method'] == 'wyrównanie ręczne'
+    assert vector['added'] == vector['removed'] == 0, manual['note']
     seg=M.clip_region([np.array([[-10.,5.],[20.,5.]])],(0,0,10,10))
     assert np.allclose(seg[0],[[0,5],[10,5]])

@@ -117,3 +117,177 @@ replace('bridge.py',"""    elif s['vector'] and {d.kind for d in docs}=={'pdf','
                     except Exception as e:note+=' '+rr.name+': '+str(e)
         except Exception as e:note+=' Nie wykonano porównania PDF/CAD: '+str(e)""")
 with Path('README.md').open('a',encoding='utf-8') as f:f.write('\n- Mieszane PDF/CAD: odcinki i ścieżki także dla ręcznie potwierdzonych par rzutów. Niskie pokrycie jest sygnalizowane w każdym wyniku; porównanie poza parami/maskami pozostaje rastrowe.\n')
+
+# Use the same crop and transformation for the preview and all comparison modes.
+replace('bridge.py', "('detect','find','compare')", "('detect','find','compare','preview_view')")
+replace('bridge.py',"""    # Clear previous manifest before beginning a new comparison; incomplete results cannot be exported.
+    (cache/'manifest.json').unlink(missing_ok=True)
+    for p in cache.glob('result_*.png'):p.unlink()
+""",'')
+replace('bridge.py',"""    res=[E.compare(a,b,'Arkusz – poza parami rzutów' if pairs else 'Cały arkusz',auto=s['auto'],mask_a=ignores[0]+[p[0] for p in pairs],mask_b=ignores[1]+[p[1] for p in pairs],manual=manual,**common)]
+    def compare_pair(item):
+        i,(r,t)=item;x,y,u,v=r;X,Y,U,V=t
+        return E.compare(a[y:v,x:u],b[Y:V,X:U],f'Rzut {i+1}',local=True,**common)
+""","""    view_points=req.get('viewPoints',[])
+    if not isinstance(view_points,list) or len(view_points)>len(pairs):
+        raise ValueError('Nieprawidłowe punkty par rzutów.')
+    view_transforms={}
+    for i,points in enumerate(view_points):
+        if points is None:
+            continue
+        try:
+            view_transforms[i]=S10.view_transform(pairs[i],points,s['scale'])
+        except ValueError as exc:
+            raise ValueError(f'Rzut {i+1}: {exc}') from exc
+
+    def compare_pair(i):
+        crops=tuple(im[y:v,x:u] for im,(x,y,u,v) in zip(imgs,pairs[i]))
+        result=E.compare(*crops,f'Rzut {i+1}',local=True,manual=view_transforms.get(i),**common)
+        return result,crops
+
+    if op=='preview_view':
+        i=int(req['index'])
+        if not 0<=i<len(pairs):
+            raise ValueError('Nieprawidłowa para rzutów.')
+        result,crops=compare_pair(i)
+        h,w=result.image.shape[:2]
+        return dict(a=png(E.warp(crops[0],result.transform_a,(h,w))),
+                    b=png(E.warp(crops[1],result.transform_b,(h,w))),
+                    diff=png(result.image),width=w,height=h,method=result.method)
+
+    # Invalidate the previous result only when starting the actual comparison.
+    (cache/'manifest.json').unlink(missing_ok=True)
+    for p in cache.glob('result_*.png'):p.unlink()
+    res=[E.compare(a,b,'Arkusz – poza parami rzutów' if pairs else 'Cały arkusz',auto=s['auto'],mask_a=ignores[0]+[p[0] for p in pairs],mask_b=ignores[1]+[p[1] for p in pairs],manual=manual,**common)]
+    def pair_result(i):
+        return compare_pair(i)[0]
+""")
+replace('bridge.py','pool.map(compare_pair,enumerate(pairs))','pool.map(pair_result,range(len(pairs)))')
+replace('bridge.py','map(compare_pair,enumerate(pairs))','map(pair_result,range(len(pairs)))')
+replace('bridge.py',"""    data=dict(results=results,note=note,annotations=annotations,meta=dict(docs=specs,fingerprints=fingerprints,settings=s,pairs=pairs,ignores=ignores,anchors=req.get('anchors',[]),annotations=annotations,note=note));data['identity']=I13.result_identity(data)""","""    data=dict(results=results,note=note,annotations=annotations,meta=dict(docs=specs,fingerprints=fingerprints,settings=s,pairs=pairs,ignores=ignores,anchors=req.get('anchors',[]),annotations=annotations,note=note))
+    if view_transforms:
+        data['meta']['viewPoints']=view_points
+    data['identity']=I13.result_identity(data)""")
+
+replace('src/App.svelte','  function anchorsReady(){','''  let viewPoints=$state([]), viewTarget=$state(null), viewDraft=$state([[],[]]);
+  let viewFocusKey=$state(0), viewFocus=$state(null), viewPreview=$state(null), previewBlend=$state(50);
+  let batchFilter=$state('');
+  let batchStatuses=$derived([...new Set(batchRows.map(row=>row.status))]);
+
+  function openViewDialog(dialog){dialog.showModal();}
+  function editView(i){
+    const saved=viewPoints[i];
+    viewTarget=i;
+    viewDraft=saved?$state.snapshot(saved):[[],[]];
+    viewFocus=pairs[i];matchFocus=null;
+    viewFocusKey++;
+    error='';
+    status=`Rzut ${i+1}. Wskaż 2 odpowiadające punkty wewnątrz obu zaznaczeń.`;
+  }
+  function setViewPoint(side,p){
+    if(busy||viewDraft[side].length===2)return;
+    const [x,y,u,v]=pairs[viewTarget][side];
+    if(p[0]<x||p[0]>=u||p[1]<y||p[1]>=v){
+      error='Wskaż punkt wewnątrz zaznaczenia rzutu.';
+      return;
+    }
+    viewDraft[side]=[...viewDraft[side],p];error='';
+  }
+  function saveView(){
+    viewPoints=pairs.map((_,i)=>i===viewTarget?$state.snapshot(viewDraft):viewPoints[i]??null);
+    status=`Zapisano punkty rzutu ${viewTarget+1}.`;
+    viewTarget=null;viewFocus=null;
+    invalidate();
+  }
+  function removeView(i){
+    pairs=pairs.filter((_,j)=>i!==j);
+    viewPoints=viewPoints.filter((_,j)=>i!==j);
+    viewFocus=null;proposals=[];invalidate();
+  }
+  async function previewView(i){
+    if(docs.some(d=>d?.dpi!==settings.dpi)){
+      error='Zastosuj nowe DPI przed podglądem.';return;
+    }
+    await task('Przygotowywanie podglądu rzutu…',async()=>{
+      const request=spec();
+      if(viewTarget===i){
+        request.viewPoints=pairs.map((_,j)=>j===i?$state.snapshot(viewDraft):viewPoints[j]??null);
+      }
+      const result=await call('preview_view',{...request,index:i});
+      previewBlend=50;viewPreview={...result,index:i};
+      status=result.method;
+    });
+  }
+
+  function anchorsReady(){''')
+replace('src/App.svelte','anchors:anchorsReady()?$state.snapshot(anchors):[]','anchors:anchorsReady()?$state.snapshot(anchors):[],viewPoints:$state.snapshot(viewPoints)')
+replace('src/App.svelte','anchors=[[],[]];pointMode=false;pageSuggestions=null;','anchors=[[],[]];pointMode=false;viewPoints=[];viewTarget=null;viewFocus=null;viewPreview=null;pageSuggestions=null;')
+replace('src/App.svelte','anchors=s.anchors?.length?s.anchors:[[],[]];','anchors=s.anchors?.length?s.anchors:[[],[]];viewPoints=s.viewPoints||[];')
+replace('src/App.svelte',"""if(pointMode||anchors.some(p=>p.length)&&!anchorsReady())""","""if(viewTarget!==null||pointMode||anchors.some(p=>p.length)&&!anchorsReady())""")
+replace('src/App.svelte',"""<div>Rzut {i+1}<button aria-label={`Usuń rzut ${i+1}`} disabled={busy} onclick={()=>{pairs=pairs.filter((_,j)=>i!==j);proposals=[];invalidate();}}>×</button></div>""","""<div class="view-row">
+        <b>Rzut {i+1} · {viewPoints[i]?'ręcznie':'automatycznie'}</b>
+        <div class="session-buttons">
+          <button disabled={busy||pointMode||viewTarget!==null} onclick={()=>editView(i)} aria-label={`Ustaw punkty rzutu ${i+1}`}>Punkty</button>
+          <button disabled={busy||pointMode||viewTarget!==null} onclick={()=>previewView(i)} aria-label={`Podgląd rzutu ${i+1}`}>Podgląd</button>
+          <button aria-label={`Usuń rzut ${i+1}`} disabled={busy||viewTarget!==null} onclick={()=>removeView(i)}>×</button>
+        </div>
+      </div>""")
+replace('src/App.svelte','      <div class="bottom-actions"><button class="primary"','''      {#if viewTarget!==null}
+        <div class="proposal">
+          <b>Rzut {viewTarget+1} · A {viewDraft[0].length}/2 · B {viewDraft[1].length}/2</b>
+          <div class="session-buttons">
+            {#each ['A','B'] as label,i}
+              <button disabled={busy||!viewDraft[i].length} onclick={()=>viewDraft[i]=viewDraft[i].slice(0,-1)}>Cofnij {label}</button>
+            {/each}
+          </div>
+          <div class="session-buttons">
+            <button disabled={busy||viewDraft.some(points=>points.length!==2)} onclick={()=>previewView(viewTarget)}>Sprawdź nakładkę</button>
+            <button disabled={busy||viewDraft.some(points=>points.length!==2)} onclick={saveView}>Zapisz punkty</button>
+          </div>
+          <div class="session-buttons">
+            <button disabled={busy} onclick={()=>{viewTarget=null;viewFocus=null;error='';status='Anulowano edycję punktów rzutu.';}}>Anuluj</button>
+            {#if viewPoints[viewTarget]}
+              <button disabled={busy} onclick={()=>{viewPoints[viewTarget]=null;viewTarget=null;viewFocus=null;invalidate();error='';status='Przywrócono automatyczne wyrównanie rzutu.';}}>Przywróć automat</button>
+            {/if}
+          </div>
+        </div>
+      {/if}
+      <div class="bottom-actions"><button class="primary"''')
+replace('src/App.svelte','disabled={!ready||busy||proposals.length>0}','disabled={!ready||busy||proposals.length>0||viewTarget!==null}')
+replace('src/App.svelte','disabled={!ready||busy} onclick={()=>startPoints(2)}','disabled={!ready||busy||viewTarget!==null} onclick={()=>startPoints(2)}')
+replace('src/App.svelte','disabled={!ready||busy} onclick={()=>startPoints(3)}','disabled={!ready||busy||viewTarget!==null} onclick={()=>startPoints(3)}')
+replace('src/App.svelte','onpoint={pointMode?p=>setPoint(i,p):null} points={anchors[i]} focus={i===1?matchFocus:null} focusKey={i===1?matchKey:0}', '''onpoint={viewTarget!==null?p=>setViewPoint(i,p):pointMode?p=>setPoint(i,p):null} points={viewTarget!==null?viewDraft[i]:anchors[i]} focus={viewFocus?.[i]||(i===1?matchFocus:null)} focusKey={viewFocus?viewFocusKey:(i===1?matchKey:0)}''')
+replace('src/App.svelte','{#if hdOpen}\n  <section class="source-detail"', '''{#if viewPreview}
+  <dialog class="source-detail view-dialog" aria-label="Wyrównanie rzutu" use:openViewDialog onclose={()=>viewPreview=null}>
+    <div class="detail-toolbar">
+      <b>Rzut {viewPreview.index+1} · {viewPreview.method}</b>
+      <label>Przezroczystość B <input type="range" min="0" max="100" bind:value={previewBlend}/></label>
+      <form method="dialog"><button>Zamknij podgląd · Esc</button></form>
+    </div>
+    <div class="view-preview"><CompareModes layers={viewPreview} mode="Nakładanie" blend={previewBlend}/></div>
+  </dialog>
+{/if}
+{#if hdOpen}
+  <section class="source-detail"''')
+replace('src/App.svelte','batchRows=[];batchPath=\'\';const d=await call(\'batch\'','batchRows=[];batchPath=\'\';batchFilter=\'\';const d=await call(\'batch\'')
+replace('src/App.svelte','{#each batchRows as r}', '''{#each batchRows.filter(r=>!batchFilter||r.status===batchFilter) as r}''')
+replace('src/App.svelte','<p>Raport CSV, XLSX, HTML i PDF · {batchRows.length} pozycji.</p>', '''<p>Raport CSV, XLSX, HTML i PDF · {batchRows.length} pozycji.</p>
+      <label>Status arkusza <select bind:value={batchFilter}>
+        <option value="">Wszystkie</option>
+        {#each batchStatuses as value}<option {value}>{value} ({batchRows.filter(r=>r.status===value).length})</option>{/each}
+      </select></label>''')
+with Path('src/style.css').open('a',encoding='utf-8') as f:
+    f.write('\n.pair-list .view-row{display:block}.pair-list .view-row .session-buttons{justify-content:flex-start}.view-preview{flex:1;min-height:0;display:grid}.view-dialog{width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0}\n')
+
+replace('src/App.svelte','<label class="comment-edit">Status zmiany', '''{#if current.name.startsWith('OCR')}
+  <p class="hint">Odczyt ze skanu. Potwierdź tekst lub wymiar w źródle A/B.</p>
+{/if}
+{#if current.layer}
+  <button disabled={busy} onclick={()=>selectMode('Obok siebie')}>Pokaż detal A/B</button>
+{/if}
+<label class="comment-edit">Status zmiany''')
+with Path('README.md').open('a',encoding='utf-8') as f:
+    f.write("""
+- Ręczne wyrównanie pary rzutów: zaznacz obszary A i B, dodaj parę i wybierz **Punkty** przy rzucie. Wskaż po dwa odpowiadające punkty, sprawdź nakładkę i zapisz. Opcja zmiany skali jest wspólna dla porównania. Punkty par są zapisywane w sesji.
+- Wyniki porównania folderów można filtrować według statusu. Wybrany detal można otworzyć w wyrównanym widoku A/B.
+""")

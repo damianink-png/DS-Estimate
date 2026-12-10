@@ -35,6 +35,8 @@ def result_identity(data):
     key={'fingerprints':meta.get('fingerprints',[]),'docs':[{'page':d.get('page',0)} for d in meta['docs']],
          'settings':meta['settings'],'pairs':meta['pairs'],'ignores':meta['ignores'],'anchors':meta.get('anchors',[]),
          'results':[{k:r[k] for k in ('name','unit','width','height','changes')} for r in data['results']]}
+    if meta.get('viewPoints'):
+        key['viewPoints']={i:pts for i,pts in enumerate(meta['viewPoints']) if pts is not None}
     return hashlib.sha256(json.dumps(key,sort_keys=True,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()).hexdigest()
 
 def validate_review(data,review):
