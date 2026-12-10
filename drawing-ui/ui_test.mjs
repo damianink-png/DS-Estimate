@@ -95,5 +95,22 @@ try{
   await page.getByLabel('Proces produkcyjny',{exact:true}).selectOption('Wszystkie');
   if(await page.getByLabel('Status zmiany',{exact:true}).inputValue()!=='checked')throw Error('Review status lost after process filter');
   await page.screenshot({path:output+'/11-weryfikacja.png'});
-  console.log('PASS: nine interactive modes, direct wipe, horizontal wipe, loupe, colored layers, navigation, rotation, minimap, clouds, review status and process filtering');
+  await page.getByRole('button',{name:'Wektory źródłowe',exact:true}).click();
+  const detail=page.getByRole('dialog',{name:'Fragmenty źródłowe'});
+  await detail.waitFor({timeout:90000});
+  await detail.locator('img').first().waitFor();
+  if(await detail.locator('img').count()!==2)throw Error('Missing source details');
+  const formats=await detail.locator('img').evaluateAll(xs=>xs.map(x=>x.src.slice(0,30)));
+  if(formats.some(s=>!s.startsWith('data:image/svg+xml;base64,')))throw Error('Not native vector previews: '+formats.join(','));
+  await detail.getByRole('button',{name:'＋',exact:true}).click();
+  if(await detail.getByRole('button',{name:'150%',exact:true}).count()!==1)throw Error('Vector detail zoom not updated');
+  await page.screenshot({path:output+'/12-wektory-zrodlowe.png'});
+  await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'Detal HD',exact:true}).click();
+  await detail.waitFor({timeout:90000});
+  const imgs=await detail.locator('img').evaluateAll(xs=>xs.map(x=>x.src.slice(0,30)));
+  if(imgs.length!==2||imgs.some(s=>!s.startsWith('data:image/png;base64,')))throw Error('Missing PDF tile rendering');
+  await page.screenshot({path:output+'/13-detal-hd.png'});
+  await page.keyboard.press('Escape');
+  console.log('PASS: nine modes, review, native PDF vector detail and clipped HD detail');
 }finally{await browser.close();}
