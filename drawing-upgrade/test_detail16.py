@@ -102,22 +102,32 @@ def test_pdf_tiles_match_full_render(tmp_path,rotation,tol):
             page.insert_text((23,38),'M16' if i==0 else 'M20',fontsize=12)
             if i:page.draw_circle((95,66),12,width=.6)
             page.set_rotation(rotation);d.save(p)
-    with fitz.open(paths[0]) as a,fitz.open(paths[1]) as b:
-        r=D.tiled_pages(a[0],b[0],200,tol,128)
-        z=200/72.
-        def mask(p):
-            x=p.get_pixmap(matrix=fitz.Matrix(z,z),colorspace=fitz.csGRAY,alpha=False)
-            return (np.frombuffer(x.samples,np.uint8).reshape(x.height,x.stride)[:,:x.width]<200).astype(np.uint8)
-        ia,ib=mask(a[0]),mask(b[0])
-        ad=(ib>0)&(cv2.distanceTransform(1-ia,cv2.DIST_L2,5)>tol)
-        rm=(ia>0)&(cv2.distanceTransform(1-ib,cv2.DIST_L2,5)>tol)
-        assert r['tiles']>1 and r['added']==ad.sum() and r['removed']==rm.sum(),r
-        assert D.tiled_pages(a[0],a[0],200,tol,128)['changedTiles']==0
+    import pypdfium2 as pdfium
+    with pdfium.PdfDocument(str(paths[0])) as a,pdfium.PdfDocument(str(paths[1])) as b:
+        pa,pb=a[0],b[0]
+        try:
+            r=D.tiled_pages(pa,pb,200,tol,128)
+            z=200/72.
+            def mask(p):
+                x=p.render(scale=z,grayscale=True)
+                try:return (np.array(x.to_pil().convert('L'))<200).astype(np.uint8)
+                finally:x.close()
+            ia,ib=mask(pa),mask(pb)
+            ad=(ib>0)&(cv2.distanceTransform(1-ia,cv2.DIST_L2,5)>tol)
+            rm=(ia>0)&(cv2.distanceTransform(1-ib,cv2.DIST_L2,5)>tol)
+            assert r['tiles']>1 and r['added']==ad.sum() and r['removed']==rm.sum(),r
+            assert D.tiled_pages(pa,pa,200,tol,128)['changedTiles']==0
+        finally:pa.close();pb.close()
 
 def test_tiled_requires_same_page_geometry():
+    import pypdfium2 as pdfium
     with fitz.open() as a,fitz.open() as b:
-        x=a.new_page(width=200,height=100);y=b.new_page(width=200,height=101)
-        with pytest.raises(ValueError):D.tiled_pages(x,y)
+        a.new_page(width=200,height=100);b.new_page(width=200,height=101)
+        with pdfium.PdfDocument(a.tobytes()) as x,pdfium.PdfDocument(b.tobytes()) as y:
+            pa,pb=x[0],y[0]
+            try:
+                with pytest.raises(ValueError):D.tiled_pages(pa,pb)
+            finally:pa.close();pb.close()
 
 
 def test_mixed_selected_views(tmp_path):
