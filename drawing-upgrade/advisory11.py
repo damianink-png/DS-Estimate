@@ -67,7 +67,8 @@ def bom_changes(docs,pages):
         if columns:
             result.append({'field':label,
                            'old':' | '.join(f'{k}: {old[k]}' for k in columns if old.get(k)),
-                           'new':' | '.join(f'{k}: {new[k]}' for k in columns if new.get(k))})
+                           'new':' | '.join(f'{k}: {new[k]}' for k in columns if new.get(k)),
+                           'fields':[dict(name=k,old=old.get(k,''),new=new.get(k,'')) for k in columns]})
     return result,f'BOM: odczytano {len(a)}/{len(b)} pozycji; powtórzone numery pozycji: {len(x|y)}. Odczyt tabeli do weryfikacji.'
 
 
@@ -305,3 +306,32 @@ def title_block_markers(docs, pages, images):
                     points.append((p.x*w/page.rect.width, p.y*h/page.rect.height))
             markers.append(points)
     return markers
+
+
+def moved_view_candidates(paths, page_pairs):
+    """Find unique descriptive captions on different sheets."""
+    import pymupdf
+
+    def index(path):
+        found = {}
+        with pymupdf.open(path) as pdf:
+            if len(pdf)>60:
+                raise ValueError('Limit: 60 stron na dokument.')
+            for page in pdf:
+                for label,(_,rect,description) in view_captions(page).items():
+                    if description:
+                        found.setdefault(description,[]).append((page.number,label,list(pymupdf.Rect(rect)*page.rotation_matrix)))
+        return found
+
+    a,b = map(index, paths)
+    expected = {p['a']:p['b'] for p in page_pairs}
+    out = []
+    for key in a.keys() & b.keys():
+        if len(a[key])!=1 or len(b[key])!=1:
+            continue
+        pa,la,ra = a[key][0]
+        pb,lb,rb = b[key][0]
+        if expected.get(pa)==pb:
+            continue
+        out.append(dict(a=pa,b=pb,old=la,new=lb,rects=[ra,rb]))
+    return sorted(out,key=lambda item:(item['a'],item['b'],item['old']))

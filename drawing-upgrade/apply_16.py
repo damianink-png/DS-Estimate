@@ -677,3 +677,218 @@ replace('src/App.svelte',"""              {#if report.annotations.length}""","""
                 <p>Podpisy bez pary · A: {report.unmatchedViews[0].join(', ')||'—'} · B: {report.unmatchedViews[1].join(', ')||'—'}.</p>
               {/if}
               {#if report.annotations.length}""")
+
+replace('bridge.py',"""    if op=='compare_page':""","""    if op=='revision_excerpt':
+        fragments=R12.revision_excerpt(req['docs'],req['rects'])
+        return {'images':['data:image/png;base64,'+base64.b64encode(x).decode('ascii') for x in fragments]}
+    if op=='revision_pdf':
+        return {'path':str(R12.revision_pdf(req['folder'],req['entries']))}
+    if op=='compare_page':""")
+replace('bridge.py',"names=[p[3] if len(p)>3 else '' for p in found],review=review,","names=[p[3] if len(p)>3 else '' for p in found],review=review,\n                        located=raster.get('located',[]),")
+replace('bridge.py',"""    if view_transforms:
+        data['meta']['viewPoints']=view_points""","""    if req.get('locateChanges') and all(d.kind=='pdf' for d in docs):
+        data['located']=R12.located_pdf_changes(docs,[int(d.get('page',0)) for d in specs],imgs,raster,pairs,ignores)
+    if view_transforms:
+        data['meta']['viewPoints']=view_points""")
+replace('bridge.py',"""'scaledViews':[i for i,p in enumerate(found) if len(p)>4 and p[4]]},""","""'scaledViews':[i for i,p in enumerate(found) if len(p)>4 and p[4]],'locateChanges':True},""")
+replace('bridge.py',"""    if op=='match_pages':return S10.page_proposals(req['paths'],cache)""","""    if op=='match_pages':
+        found=S10.page_proposals(req['paths'],cache)
+        if all(Path(path).suffix.lower()=='.pdf' for path in req['paths']):
+            found['movedViews']=AD11.moved_view_candidates(req['paths'],found['pairs'])
+        return found""")
+replace('bridge.py',"""        with tempfile.TemporaryDirectory(dir=cache) as work:
+            scratch=Path(work)
+            detection=process""","""        saved=req.get('viewSetup')
+        if saved:
+            options['dpi']=int(requested.get('dpi',160))
+        with tempfile.TemporaryDirectory(dir=cache) as work:
+            scratch=Path(work)
+            detection=process""")
+replace('bridge.py',"""if options.get('autoViews',True) else {}""","""if not saved and options.get('autoViews',True) else {}""")
+replace('bridge.py',"""            review=[p[3] for p in proposals if len(p)>=6 and p[5]]
+            raster=process({'op':'compare',**page_request,'pairs':[p[:2] for p in found],
+                            'scaledViews':[i for i,p in enumerate(found) if len(p)>4 and p[4]],'locateChanges':True},
+                           scratch,render_cache=cache)""","""            review=[p[3] for p in proposals if len(p)>=6 and p[5]]
+            setup=saved or {'pairs':[p[:2] for p in found],
+                            'scaledViews':[i for i,p in enumerate(found) if len(p)>4 and p[4]]}
+            raster=process({'op':'compare',**page_request,**setup,'locateChanges':True},
+                           scratch,render_cache=cache)""")
+replace('bridge.py',"""            for i in range(len(found)):
+                with Image.open(scratch/f'result_{i+1}.png') as im:""","""            for i in range(len(setup['pairs'])):
+                with Image.open(scratch/f'result_{i+1}.png') as im:""")
+replace('bridge.py',"""names=[p[3] if len(p)>3 else '' for p in found],review=review,""","""names=['']*len(setup['pairs']) if saved else [p[3] if len(p)>3 else '' for p in found],review=review,""")
+replace('src/App.svelte','  async function compareDocument(){','''  let sheetSetups=$state({}), revisionFocus=$state(null), revisionLoading=$state(false);
+  let importantOnly=$state(false), reportSelection=$state({});
+  const sheetKey=(a,b)=>a+':'+b;
+  function geometrySetup(){
+    const s=spec();
+    return {pairs:s.pairs,ignores:s.ignores,anchors:s.anchors,viewPoints:s.viewPoints,scaledViews:s.scaledViews,sizes:s.sizes};
+  }
+  function rememberSheet(){
+    if(!ready||pointMode||viewTarget!==null||docs.some(d=>d.dpi!==settings.dpi))return;
+    const key=sheetKey(docs[0].page,docs[1].page);
+    const setup=geometrySetup();
+    if(setup.pairs.length||setup.anchors.length||setup.ignores.some(r=>r.length)){
+      sheetSetups[key]=setup;
+    }else{
+      delete sheetSetups[key];
+    }
+  }
+  function restoreSheet(a,b){
+    const s=sheetSetups[sheetKey(a,b)];
+    if(!s||s.sizes.some(([w,h],i)=>docs[i].width!==w||docs[i].height!==h))return;
+    pairs=s.pairs;ignores=s.ignores;anchors=s.anchors.length?s.anchors:[[],[]];
+    viewPoints=s.viewPoints;scaledViews=s.scaledViews;
+  }
+  function revisionEntry(a,b,row){
+    return {docs:[{path:docs[0].path,page:a,fingerprint:docs[0].fingerprint},
+                  {path:docs[1].path,page:b,fingerprint:docs[1].fingerprint}],
+            rects:row.rects,description:`${row.category} · ${row.old||'—'} → ${row.new||'—'}`};
+  }
+  async function showRevisionDetail(a,b,row){
+    if(revisionLoading||documentBusy)return;
+    const entry=revisionEntry(a,b,row);
+    const key=JSON.stringify(entry);
+    revisionLoading=true;error='';
+    try{
+      const data=await call('revision_excerpt',entry);
+      revisionFocus={...entry,...data,key};
+    }catch(e){error=String(e);}
+    finally{revisionLoading=false;}
+  }
+  async function exportRevisionPdf(){
+    const entries=Object.values($state.snapshot(reportSelection));
+    if(!entries.length)return;
+    try{
+      const folder=await open({directory:true,multiple:false});
+      if(!folder)return;
+      const result=await call('revision_pdf',{folder,entries});
+      status='Zapisano '+result.path;
+    }catch(e){error=String(e);}
+  }
+  function bomGroups(annotations){
+    const groups=new Map();
+    for(const row of annotations){
+      for(const field of row.fields||[]){
+        const key=JSON.stringify(field);
+        if(!groups.has(key))groups.set(key,{...field,parts:[]});
+        groups.get(key).parts.push(row.field);
+      }
+    }
+    return [...groups.values()];
+  }
+  async function compareDocument(){''')
+replace('src/App.svelte',"""    documentBusy=true;
+    documentResults={};""","""    rememberSheet();documentBusy=true;
+    documentResults={};reportSelection={};""")
+replace('src/App.svelte',"""documentResults[index]=await call('compare_page',{docs:specs,settings:settingsSnapshot,detailed:detailedPages});""","""const viewSetup=sheetSetups[sheetKey(pair.a,pair.b)];
+          documentResults[index]=await call('compare_page',{docs:specs,settings:settingsSnapshot,detailed:detailedPages,
+                                                            viewSetup:viewSetup?$state.snapshot(viewSetup):null});""")
+replace('src/App.svelte',"""closePageBrowser();scaledViews=[];documentResults={};""","""closePageBrowser();scaledViews=[];documentResults={};sheetSetups={};reportSelection={};revisionFocus=null;""")
+replace('src/App.svelte',"""const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs;
+    clearAreas();pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;""","""const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs,setups=sheetSetups,selection=reportSelection;
+    clearAreas();pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;
+    sheetSetups=setups;reportSelection=selection;restoreSheet(p.a,p.b);""")
+# Capture the old page before assigning the new docs inside the existing openPair flow.
+replace('src/App.svelte',"""async function openPair(p){await task('Wczytywanie pary stron…',async()=>{docs=""","""async function openPair(p){rememberSheet();await task('Wczytywanie pary stron…',async()=>{docs=""")
+replace('src/App.svelte',"""spec:spec(),review:identity?""","""spec:{...spec(),sheetSetups:$state.snapshot(sheetSetups)},review:identity?""")
+replace('src/App.svelte',"""scaledViews=s.scaledViews||[];""","""scaledViews=s.scaledViews||[];sheetSetups=s.sheetSetups||{};""")
+replace('src/App.svelte',"""<button class="primary" onclick={compareDocument} disabled={documentBusy||!pageSuggestions.pairs.length}>Porównaj wszystkie pary</button>""","""<button class="primary" onclick={compareDocument} disabled={documentBusy||!pageSuggestions.pairs.length}>Porównaj wszystkie pary</button>
+      {#if Object.keys(reportSelection).length}
+        <button disabled={documentBusy} onclick={exportRevisionPdf}>Eksport PDF · {Object.keys(reportSelection).length}</button>
+      {/if}""")
+replace('src/App.svelte',"""    <div class="page-browser-scroll" tabindex="0" role="region" aria-label="Przewijane strony rysunków">
+      {#each pageRows as row,index (index)}""","""    {#if error}<p role="alert">{error}</p>{/if}
+    <div class="page-browser-scroll" tabindex="0" role="region" aria-label="Przewijane strony rysunków">
+      {#if Object.keys(documentResults).length}
+        <nav class="revision-overview" aria-label="Podsumowanie rewizji">
+          <strong>Podsumowanie rewizji</strong>
+          <label><input type="checkbox" bind:checked={importantOnly}/> Zmiany do sprawdzenia</label>
+          {#each pageRows as row,index (index)}
+            {@const report=documentResults[index]}
+            {#if report&&!report.error}
+              <button onclick={()=>document.getElementById('revision-page-'+index)?.scrollIntoView({block:'start'})}>
+                Arkusz A {row.p.a+1} / B {row.p.b+1} · Wymiary: {report.located.filter(x=>x.category==='Możliwy wymiar').length}
+                · Oznaczenia spoin: {report.located.filter(x=>x.category==='Oznaczenie spoiny').length}
+                · BOM: {report.annotations.filter(x=>x.fields).length}
+              </button>
+              {#each report.located.filter(x=>x.category==='Możliwy wymiar').slice(0,4) as change}
+                <button disabled={revisionLoading||documentBusy} onclick={()=>showRevisionDetail(row.p.a,row.p.b,change)}>
+                  A {row.p.a+1} · {change.old} → {change.new}
+                </button>
+              {/each}
+            {/if}
+          {/each}
+        </nav>
+      {/if}
+      {#if pageSuggestions.movedViews?.length}
+        <details class="metadata"><summary>Możliwe detale przeniesione między arkuszami</summary>
+          {#each pageSuggestions.movedViews as row}
+            <button disabled={revisionLoading||documentBusy} onclick={()=>showRevisionDetail(row.a,row.b,{...row,category:'Porównanie podpisów widoków'})}>
+              {row.old} · arkusz A {row.a+1} → {row.new} · arkusz B {row.b+1}
+            </button>
+          {/each}
+        </details>
+      {/if}
+      {#each pageRows as row,index (index)}""")
+replace('src/App.svelte',"""<section class="page-browser-row" use:loadVisibleThumbnails={{row,index}}>""","""<section class="page-browser-row" id={'revision-page-'+index} use:loadVisibleThumbnails={{row,index}}>""")
+replace('src/App.svelte',"""              <img class="page-diff" src={report.src} alt="Różnice na arkuszu poza osobno porównanymi rzutami"/>""","""              {#if report.located.length}
+                <div class="technical-list">
+                  {#each report.located as change}
+                    <button disabled={revisionLoading||documentBusy} onclick={()=>showRevisionDetail(row.p.a,row.p.b,change)}>
+                      {change.category} · {change.old||'—'} → {change.new||'—'}
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+              {#if !importantOnly}
+                <img class="page-diff" src={report.src} alt="Różnice na arkuszu poza osobno porównanymi rzutami"/>
+              {/if}""")
+replace('src/App.svelte',"""                  {#each report.annotations as row}<p><b>{row.field}</b> {row.old||'—'} → {row.new||'—'}</p>{/each}""","""                  {#each bomGroups(report.annotations) as field}
+                    <details>
+                      <summary>{field.name} · {field.old||'—'} → {field.new||'—'} · {field.parts.length} pozycji</summary>
+                      <p>{field.parts.join(', ')}</p>
+                    </details>
+                  {/each}
+                  {#each report.annotations.filter(row=>!row.fields) as row}
+                    {#if !importantOnly||!row.field.includes('tabliczce')}
+                      <p><b>{row.field}</b> {row.old||'—'} → {row.new||'—'}</p>
+                    {/if}
+                  {/each}""")
+replace('src/App.svelte','{#if pageBrowser}\n  <dialog','''{#if revisionFocus}
+  <dialog class="source-detail view-dialog" aria-label="Fragmenty zmiany" use:openViewDialog onclose={()=>revisionFocus=null}>
+    <div class="detail-toolbar">
+      <b>{revisionFocus.description}</b>
+      <button onclick={()=>{
+        const {key,images,...entry}=revisionFocus;
+        if(reportSelection[key])delete reportSelection[key];else reportSelection[key]=entry;
+      }}>{reportSelection[revisionFocus.key]?'Usuń z raportu PDF':'Dodaj do raportu PDF'}</button>
+      <form method="dialog"><button>Zamknij · Esc</button></form>
+    </div>
+    {#if revisionFocus.rects.some(r=>!r)}<p>Po stronie bez oznaczenia pokazano okolicę tej samej pozycji arkusza.</p>{/if}
+    <div class="detail-panes">
+      {#each revisionFocus.images as src,j}<figure class="detail-side">
+        <figcaption>{j?'B · Nowa rewizja':'A · Stara rewizja'}</figcaption>
+        <div class="detail-scroll"><img {src} alt={j?'Fragment nowej rewizji':'Fragment starej rewizji'}/></div>
+      </figure>{/each}
+    </div>
+  </dialog>
+{/if}
+{#if pageBrowser}
+  <dialog''')
+with Path('src/style.css').open('a',encoding='utf-8') as f:
+    f.write('\n.revision-overview,.technical-list{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}.revision-overview{padding:10px;border:1px solid var(--line);border-radius:8px}.detail-side figure,.detail-panes figure{margin:0}\n')
+
+replace('bridge.py',"""            previews=[]
+            for i in range(len(setup['pairs'])):
+                with Image.open(scratch/f'result_{i+1}.png') as im:
+                    im.thumbnail((480,360))
+                    previews.append(png(asarray(im)))""","""            previews,geometry=[],[]
+            for i in range(len(setup['pairs'])):
+                with Image.open(scratch/f'result_{i+1}.png') as im:
+                    im.thumbnail((680,510))
+                    hint=R12.removed_diagonals(asarray(im))
+                    geometry.append('Znikające, zbiegające się przekątne' if hint>=4 else '')
+                    previews.append(png(asarray(im)))""")
+replace('bridge.py',"""annotations=raster['annotations'],previews=previews,""","""annotations=raster['annotations'],previews=previews,geometry=geometry,""")
+replace('src/App.svelte',"""<details><summary>Pokaż różnice rzutu {j}</summary>""","""<details><summary>{report.geometry[j-1]||`Pokaż różnice rzutu ${j}`}</summary>""")

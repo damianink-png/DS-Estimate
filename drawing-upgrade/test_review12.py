@@ -48,3 +48,20 @@ def test_circle_diameter_geometry(tmp_path):
         p=tmp_path/f'{i}.dxf';d.saveas(p);docs.append(SimpleNamespace(path=p,pages=['Model']))
     rows,note=R.circle_changes(docs,[0,0],.1)
     assert len(rows)==1 and rows[0]['old']=='Ø50 mm' and rows[0]['new'].startswith('Ø55 mm'),rows
+
+
+def test_revision_pdf_exports_two_marked_fragments(tmp_path):
+    import pymupdf
+    from bridge import process
+
+    source = tmp_path/'source.pdf'
+    with pymupdf.open() as pdf:
+        page=pdf.new_page(width=200,height=100)
+        page.insert_text((50,50),'2484')
+        pdf.save(source)
+    entry={'docs':[{'path':str(source),'page':0}]*2,'rects':[[48,38,78,52],None],
+           'description':'Możliwy wymiar · 2484 → 2500'}
+    r=process({'op':'revision_pdf','folder':str(tmp_path),'entries':[entry]},tmp_path)
+    with pymupdf.open(r['path']) as report:
+        assert len(report)==1 and len(report[0].get_images())==2
+        assert 'Możliwy wymiar' in report[0].get_text()
