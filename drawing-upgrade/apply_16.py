@@ -533,3 +533,128 @@ with Path('src/style.css').open('a',encoding='utf-8') as f:
 .page-browser-image{min-height:200px;background:var(--canvas);display:grid;place-items:center}
 .page-browser-image img{display:block;width:100%;height:auto;max-height:70vh;object-fit:contain}
 """)
+
+# Reuse segmentation for caption-driven and geometry-driven candidates.
+replace('views.py','def propose(a,b,exclude_a=(),exclude_b=(),allow_scale=False):','def propose(a,b,exclude_a=(),exclude_b=(),allow_scale=False,regions=None):')
+replace('views.py','    ra=[r for r in detect(a) if not any(overlap(r,q) for q in exclude_a)]; rb=[r for r in detect(b) if not any(overlap(r,q) for q in exclude_b)]','''    raw_a, raw_b = regions if regions is not None else (detect(a), detect(b))
+    ra=[r for r in raw_a if not any(overlap(r,q) for q in exclude_a)]
+    rb=[r for r in raw_b if not any(overlap(r,q) for q in exclude_b)]''')
+replace('bridge.py','        named=[]\n        if all(d.kind', '        regions=[views.detect(im) for im in imgs]\n        named=[]\n        if all(d.kind')
+replace('bridge.py',"named=AD11.named_view_pairs(docs,pages,imgs,excludes,s['scale'])","named=AD11.named_view_pairs(docs,pages,imgs,excludes,s['scale'],regions)")
+replace('bridge.py',"proposals,na,nb=views.propose(a,b,*excludes,s['scale'])","proposals,na,nb=views.propose(a,b,*excludes,s['scale'],regions=regions)")
+replace('bridge.py','def process(req,cache):','def process(req,cache,render_cache=None):')
+replace('bridge.py',"S10.cached_render(d,s['dpi'],cache) for d in specs","S10.cached_render(d,s['dpi'],render_cache or cache) for d in specs")
+replace('bridge.py',"""    if op=='preview_pages':""","""    if op=='compare_page':
+        import tempfile
+        requested=req.get('settings',{})
+        quick=not bool(req.get('detailed'))
+        options={**requested}
+        if quick:
+            options.update(dpi=min(int(requested.get('dpi',160)),110),vector=False,
+                           ocr=False,symbolCheck=False,hatch=False,thinMm=0,scanHatch=False,
+                           deskew=False,despeckle=False,gpuCheck=False)
+        page_request={'docs':req['docs'],'settings':options}
+        with tempfile.TemporaryDirectory(dir=cache) as work:
+            scratch=Path(work)
+            found=process({'op':'detect',**page_request},scratch,render_cache=cache)['proposals'] if options.get('autoViews',True) else []
+            raster=process({'op':'compare',**page_request,'pairs':[p[:2] for p in found],
+                            'scaledViews':[i for i,p in enumerate(found) if len(p)>4 and p[4]]},
+                           scratch,render_cache=cache)
+            from numpy import asarray
+            with Image.open(scratch/'result_0.png') as im:
+                im.thumbnail((1000,760))
+                src=png(asarray(im))
+            summary=[dict(name=result['name'],unit=result['unit'],count=len(result['changes']),
+                          added=result['added'],removed=result['removed']) for result in raster['results']]
+            previews=[]
+            for i in range(len(found)):
+                with Image.open(scratch/f'result_{i+1}.png') as im:
+                    im.thumbnail((480,360))
+                    previews.append(png(asarray(im)))
+            return dict(results=summary,src=src,annotations=raster['annotations'],previews=previews,
+                        names=[p[3] if len(p)>3 else '' for p in found],dpi=options.get('dpi',160))
+    if op=='preview_pages':""")
+replace('bridge.py',"""        result=E.compare(*crops,f'Rzut {i+1}',local=True,manual=view_transforms.get(i),**common)""","""        pair_options={**common,'allow_scale':s['scale'] or i in req.get('scaledViews',[])}
+        result=E.compare(*crops,f'Rzut {i+1}',local=True,manual=view_transforms.get(i),**pair_options)""")
+
+replace('bridge.py',"""    def compare_pair(i):""","""    scaled_views=req.get('scaledViews',[])
+    if not isinstance(scaled_views,list) or any(type(i) is not int or not 0<=i<len(pairs) for i in scaled_views):
+        raise ValueError('Nieprawidłowe ustawienia skali rzutów.')
+
+    def compare_pair(i):""")
+replace('bridge.py',"i in req.get('scaledViews',[])","i in scaled_views")
+replace('bridge.py',"    data['identity']=I13.result_identity(data)","    if scaled_views:\n        data['meta']['scaledViews']=sorted(set(scaled_views))\n    data['identity']=I13.result_identity(data)")
+replace('src/App.svelte','  let pageBrowser=$state(false),','''  let scaledViews=$state([]), documentResults=$state({}), documentBusy=$state(false), detailedPages=$state(false);
+  async function compareDocument(){
+    if(documentBusy||!pageSuggestions?.pairs.length)return;
+    documentBusy=true;
+    documentResults={};
+    const settingsSnapshot=$state.snapshot(settings);
+    const sources=docs.map(d=>({path:d.path,fingerprint:d.fingerprint}));
+    try{
+      const matches=$state.snapshot(pageSuggestions.pairs);
+      for(const [index,pair] of matches.entries()){
+        status=`Porównywanie pary ${index+1} z ${matches.length}…`;
+        try{
+          const specs=[{...sources[0],page:pair.a},{...sources[1],page:pair.b}];
+          documentResults[index]=await call('compare_page',{docs:specs,settings:settingsSnapshot,detailed:detailedPages});
+        }catch(e){
+          documentResults[index]={error:String(e)};
+        }
+      }
+      const failed=Object.values(documentResults).filter(row=>row.error).length;
+      status=failed?`Ukończono ${matches.length-failed}/${matches.length} par. Sprawdź błędy przy arkuszach.`:`Porównano ${matches.length} par stron.`;
+    }finally{
+      documentBusy=false;
+    }
+  }
+  let pageBrowser=$state(false),''')
+replace('src/App.svelte','viewPoints:$state.snapshot(viewPoints)','viewPoints:$state.snapshot(viewPoints),scaledViews:$state.snapshot(scaledViews)')
+replace('src/App.svelte','closePageBrowser();pageThumbs={};','closePageBrowser();scaledViews=[];documentResults={};pageThumbs={};')
+replace('src/App.svelte','viewPoints=s.viewPoints||[];','viewPoints=s.viewPoints||[];scaledViews=s.scaledViews||[];')
+replace('src/App.svelte','    pairs=[...pairs,...added];proposals=','    scaledViews=[...scaledViews,...indices.flatMap((i,j)=>proposals[i][4]?[pairs.length+j]:[])];\n    pairs=[...pairs,...added];proposals=')
+replace('src/App.svelte','    viewPoints=viewPoints.filter((_,j)=>i!==j);','    viewPoints=viewPoints.filter((_,j)=>i!==j);\n    scaledViews=scaledViews.filter(j=>j!==i).map(j=>j>i?j-1:j);')
+replace('src/App.svelte',' aria-label="Przegląd stron" use:openViewDialog onclose={closePageBrowser}', ' aria-label="Przegląd stron" use:openViewDialog oncancel={e=>{if(documentBusy)e.preventDefault();}} onclose={closePageBrowser}')
+replace('src/App.svelte','''      <form method="dialog"><button>Zamknij · Esc</button></form>
+    </div>
+    <div class="page-browser-scroll"''','''      <label class="toggle"><input type="checkbox" bind:checked={detailedPages} disabled={documentBusy}/> Pełna analiza</label>
+      <button class="primary" onclick={compareDocument} disabled={documentBusy||!pageSuggestions.pairs.length}>Porównaj wszystkie pary</button>
+      <form method="dialog"><button disabled={documentBusy}>Zamknij · Esc</button></form>
+    </div>
+    {#if documentBusy||Object.keys(documentResults).length}<div role="status">{status}</div>{/if}
+    <div class="page-browser-scroll"''')
+replace('src/App.svelte','disabled={busy} onclick={()=>choosePageRow(row)}','disabled={busy||documentBusy} onclick={()=>choosePageRow(row)}')
+replace('src/App.svelte','          {#if pageThumbErrors[index]}','''          {#if documentResults[index]?.error}
+            <p role="status">{documentResults[index].error}</p>
+          {:else if documentResults[index]}
+            {@const report=documentResults[index]}
+            <details class="metadata" open>
+              <summary>Wynik · {report.dpi} DPI · Pary rzutów: {report.names.length}</summary>
+              <img class="page-diff" src={report.src} alt="Różnice na arkuszu poza osobno porównanymi rzutami"/>
+              {#each report.results as result,j}
+                <p>{result.name}{j>0&&report.names[j-1]?' · '+report.names[j-1]:''}
+                  · pozycje: {result.count} · +{result.added} / −{result.removed} ({result.unit})</p>
+                {#if j>0&&report.previews[j-1]}
+                  <details><summary>Pokaż różnice rzutu {j}</summary>
+                    <img class="page-diff" loading="lazy" src={report.previews[j-1]} alt={'Różnice rzutu '+j}/>
+                  </details>
+                {/if}
+              {/each}
+              {#if report.annotations.length}
+                <details><summary>Dane techniczne i zestawienie części</summary>
+                  {#each report.annotations as row}<p><b>{row.field}</b> {row.old||'—'} → {row.new||'—'}</p>{/each}
+                </details>
+              {/if}
+            </details>
+          {/if}
+          {#if pageThumbErrors[index]}''')
+with Path('src/style.css').open('a',encoding='utf-8') as f:
+    f.write('\n.page-diff{display:block;width:100%;max-height:70vh;object-fit:contain;background:var(--canvas)}\n')
+replace('src/App.svelte',"""const previous=pageSuggestions;clearAreas();pageSuggestions=previous;status='Wczytano proponowaną parę.';""","""const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs;
+    clearAreas();pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;
+    status='Wczytano proponowaną parę.';""")
+replace('src/App.svelte',"""    const previous=pageSuggestions;
+    await load(side,docs[side].path,page);
+    pageSuggestions=previous;""","""    const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs;
+    await load(side,docs[side].path,page);
+    pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;""")

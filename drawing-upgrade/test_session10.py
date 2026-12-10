@@ -177,3 +177,23 @@ def test_page_proposal_number_in_title_block_survives_revision_changes(tmp_path)
     matches = S.page_proposals(paths,tmp_path)['pairs']
     assert [(p['a'],p['b']) for p in matches]==[(0,1),(1,0)]
     assert all('tabliczce' in p['basis'] for p in matches)
+
+
+def test_document_page_comparison_leaves_current_result_intact(tmp_path):
+    import pymupdf
+    paths = [tmp_path/'a.pdf', tmp_path/'b.pdf']
+    for path, end in zip(paths, (80, 110)):
+        with pymupdf.open() as pdf:
+            pdf.new_page(width=200,height=100)
+            page=pdf.new_page(width=200,height=100)
+            page.draw_line((20,30),(end,30))
+            pdf.save(path)
+    docs = [{'path':str(path),'page':0} for path in paths]
+    process({'op':'compare','docs':docs,'settings':{'vector':False}},tmp_path)
+    before = (tmp_path/'manifest.json').read_bytes()
+    for doc in docs:
+        doc['page']=1
+    result = process({'op':'compare_page','docs':docs,'settings':{'dpi':160}},tmp_path)
+    assert result['dpi']==110 and result['src'].startswith('data:image/png;base64,')
+    assert result['results'][0]['added'] or result['results'][0]['removed']
+    assert (tmp_path/'manifest.json').read_bytes()==before

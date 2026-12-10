@@ -136,23 +136,12 @@ def page_proposals(paths,cache):
     docs=[E.open_document(p) for p in paths]
     if any(len(d.pages)>60 for d in docs):raise ValueError('Limit: 60 stron na dokument.')
     def signatures(d):
-        out=[]
-        for i in range(len(d.pages)):
-            _,im=cached_render(dict(path=str(d.path),page=i),72,cache)
-            x,y,w,h=E.bbox(im);a=im[y:y+h,x:x+w]
-            small=cv2.resize(a,(64,64),interpolation=cv2.INTER_AREA)
-            desc=(small<230).astype(np.uint8)
-            text=''
-            key=None
-            if d.kind=='pdf':
-                import pymupdf
-                with pymupdf.open(d.path) as pdf:
-                    page=pdf[i]
-                    raw=page.get_text()
-                    text=' '.join(raw.casefold().split())
-                    key=pdf_sheet_key(page)
-            out.append((desc,text,key))
-        return out
+        if d.kind!='pdf':
+            return [(None,'',None) for _ in d.pages]
+        import pymupdf
+        with pymupdf.open(d.path) as pdf:
+            return [(None,' '.join(page.get_text().casefold().split()),pdf_sheet_key(page))
+                    for page in pdf]
     a,b=map(signatures,docs)
 
     def unique_matches(field, left, right, method):
@@ -178,13 +167,16 @@ def page_proposals(paths,cache):
         remaining_a = [i for i in remaining_a if i not in used_a]
         remaining_b = [j for j in remaining_b if j not in used_b]
 
-    def score(x,y):
-        A,t,_=x;B,u,_=y
-        if t and t==u:return 1.
-        return 2*float((A&B).sum())/max(1,int(A.sum()+B.sum()))
+    def thumbnail(doc, i):
+        _,im=cached_render(dict(path=str(doc.path),page=i),72,cache)
+        x,y,w,h=E.bbox(im)
+        return cv2.resize(im[y:y+h,x:x+w],(64,64),interpolation=cv2.INTER_AREA)<230
 
     if remaining_a and remaining_b:
-        scores = np.array([[score(a[i], b[j]) for j in remaining_b] for i in remaining_a])
+        left = [thumbnail(docs[0], i) for i in remaining_a]
+        right = [thumbnail(docs[1], j) for j in remaining_b]
+        scores = np.array([[2*float((x&y).sum())/max(1,int(x.sum()+y.sum()))
+                            for y in right] for x in left])
         for i,row in enumerate(scores):
             j=int(row.argmax());q=float(row[j])
             other=max(max(np.delete(row,j),default=0),max(np.delete(scores[:,j],i),default=0))

@@ -7,7 +7,12 @@ def bom_rows(path,index):
     import pymupdf
     out={};ambiguous=set()
     with pymupdf.open(path) as d:
-        for table in d[index].find_tables().tables:
+        page = d[index]
+        text = page.get_text()
+        if not (re.search(r'\b(?:item|pos|position|poz|pozycja|nrpoz)\b', text, re.I)
+                and re.search(r'\b(?:qty|quantity|ilość|ilosc|szt|menge|anzahl)\b', text, re.I)):
+            return out, ambiguous
+        for table in page.find_tables().tables:
             rows=table.extract()
             for i,row in enumerate(rows[:4]):
                 keys=[re.sub(r'[^a-z0-9ąćęłńóśźż]','',str(v or '').casefold()) for v in row]
@@ -144,13 +149,13 @@ def pdf_content_annotations(docs, pages):
     return result
 
 
-def named_view_pairs(docs, pages, images, excludes, allow_scale):
+def named_view_pairs(docs, pages, images, excludes, allow_scale, regions_by_side):
     """Propose uniquely captioned, geometrically plausible non-overlapping views."""
     import pymupdf
     import views
 
     matches = []
-    for doc, index, image, skip in zip(docs, pages, images, excludes):
+    for doc, index, image, skip, regions in zip(docs, pages, images, excludes, regions_by_side):
         with pymupdf.open(doc.path) as pdf:
             page = pdf[index]
             captions = view_captions(page)
@@ -162,7 +167,6 @@ def named_view_pairs(docs, pages, images, excludes, allow_scale):
             for name,(scale,bbox) in captions.items():
                 pt = pymupdf.Point((bbox[0]+bbox[2])/2,(bbox[1]+bbox[3])/2) * page.rotation_matrix
                 labels[name] = (scale, np.array([pt.x,pt.y])*factor)
-        regions = views.detect(image)
         found = {}
         for r in regions:
             x,y,u,v = r
@@ -171,19 +175,56 @@ def named_view_pairs(docs, pages, images, excludes, allow_scale):
             inside = [name for name,(_,p) in labels.items() if x<=p[0]<u and y<=p[1]<v]
             if len(inside)==1:
                 found[inside[0]] = (r, labels[inside[0]][0])
+        # Large components can merge adjacent panels through their annotation lines.
+        # Try a bounded window below a caption, limited by neighboring captions.
+        for name,(scale,point) in labels.items():
+            if name in found:
+                continue
+            x,y = point
+            left,right = x-w*.10,x+w*.10
+            bottom = y+h*.145
+            for other,(_,q) in labels.items():
+                if name==other:
+                    continue
+                qx,qy=q
+                if abs(qy-y)<h*.06:
+                    if qx<x:
+                        left=max(left,(x+qx)/2)
+                    elif qx>x:
+                        right=min(right,(x+qx)/2)
+                elif qy>y and abs(qx-x)<w*.085:
+                    bottom=min(bottom,qy-h*.015)
+            for (u,v,uu,vv),_ in found.values():
+                if vv<=y or v>=bottom:
+                    continue
+                if x>=uu:
+                    left=max(left,uu)
+                elif x<u:
+                    right=min(right,u)
+            r=(max(0,int(left)),max(0,int(y-h*.015)),min(w,int(right)),min(h,int(bottom)))
+            if r[2]-r[0]>=40 and r[3]-r[1]>=40 and not any(views.overlap(r,other) for other in skip):
+                found[name]=(r,scale)
         matches.append(found)
     aa, bb = matches
     out=[]
     for label in sorted(aa.keys() & bb.keys()):
         a, scale_a=aa[label]
         b, scale_b=bb[label]
-        if scale_a!=scale_b and not allow_scale:
-            continue
-        _, quality, _ = E.align(views.crop(images[0], a), views.crop(images[1], b),
-                                local=True, allow_scale=allow_scale)
-        if quality>=.60:
-            out.append((a,b,float(quality),label))
-    return out
+        scaled = scale_a!=scale_b
+        crops = [views.crop(im,r) for im,r in zip(images,(a,b))]
+        factor = min(1.,500/max(max(c.shape) for c in crops))
+        small = [cv2.resize(c,None,fx=factor,fy=factor,interpolation=cv2.INTER_AREA)
+                 if factor<1 else c for c in crops]
+        _, quality, _ = E.align(*small,local=True,allow_scale=allow_scale or scaled)
+        # A unique exact caption and explicit scale are independent evidence.
+        # Slightly weaker geometry remains a proposal for the user to confirm.
+        if quality>=(.52 if scaled else .60):
+            out.append((a,b,float(quality),label,scaled))
+    accepted=[]
+    for candidate in sorted(out,key=lambda item:-item[2]):
+        if not any(views.overlap(candidate[i],other[i]) for other in accepted for i in range(2)):
+            accepted.append(candidate)
+    return accepted
 
 
 def title_block_markers(docs, pages, images):
