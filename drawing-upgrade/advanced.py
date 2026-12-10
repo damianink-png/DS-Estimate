@@ -9,15 +9,26 @@ import vector_engine as V
 
 def manual_transform(a,b,allow_scale=False):
     a,b=np.asarray(a,float),np.asarray(b,float)
-    if a.shape!=(3,2) or b.shape!=(3,2) or not np.isfinite(a).all() or not np.isfinite(b).all():
-        raise ValueError('Wskaż po trzy punkty na obu rysunkach.')
+    if a.shape not in ((2, 2), (3, 2)) or b.shape != a.shape or not np.isfinite(a).all() or not np.isfinite(b).all():
+        raise ValueError('Wskaż po dwa lub trzy odpowiadające punkty na obu rysunkach.')
     A=a-a.mean(0); B=b-b.mean(0)
-    if min(np.linalg.svd(A,compute_uv=False)[-1],np.linalg.svd(B,compute_uv=False)[-1])<3:
-        raise ValueError('Punkty muszą tworzyć trójkąt, nie leżeć na jednej linii.')
-    U,S,VT=np.linalg.svd(B.T@A)
-    R=U@VT
-    if np.linalg.det(R)<0: raise ValueError('Punkty wskazują odbicie lustrzane. Sprawdź kolejność.')
-    scale=S.sum()/(B*B).sum() if allow_scale else 1.
+    if len(a) == 2:
+        da, db = a[1] - a[0], b[1] - b[0]
+        length_a, length_b = np.linalg.norm(da), np.linalg.norm(db)
+        if min(length_a, length_b) < 6:
+            raise ValueError('Wskaż punkty oddalone od siebie o co najmniej 6 px.')
+        ua, ub = da / length_a, db / length_b
+        cosine = ua @ ub
+        sine = ub[0] * ua[1] - ub[1] * ua[0]
+        R = np.array([[cosine, sine], [-sine, cosine]])
+        scale = length_a / length_b if allow_scale else 1.
+    else:
+        if min(np.linalg.svd(A,compute_uv=False)[-1],np.linalg.svd(B,compute_uv=False)[-1])<3:
+            raise ValueError('Punkty muszą tworzyć trójkąt, nie leżeć na jednej linii.')
+        U,S,VT=np.linalg.svd(B.T@A)
+        R=U@VT
+        if np.linalg.det(R)<0: raise ValueError('Punkty wskazują odbicie lustrzane. Sprawdź kolejność.')
+        scale=S.sum()/(B*B).sum() if allow_scale else 1.
     if not .25<=scale<=4: raise ValueError('Niedopuszczalna zmiana skali.')
     L=R.T*scale; t=a.mean(0)-L@b.mean(0)
     err=np.max(np.linalg.norm(b@L.T+t-a,axis=1))

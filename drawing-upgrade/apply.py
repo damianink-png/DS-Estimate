@@ -21,7 +21,7 @@ replace('engine.py',"capture_output=True,timeout=120)","capture_output=True,time
 replace('engine.py',"def auto_find(a_crop,b):","def auto_find(a_crop,b,allow_scale=False):")
 replace('engine.py',"    for f in (.65,.8,.9,1.,1.1,1.25,1.5):","    for f in ((.65,.8,.9,1.,1.1,1.25,1.5) if allow_scale else (1.,)):")
 replace('engine.py',"mask_b=(),allow_scale=False):","mask_b=(),allow_scale=False,manual=None):")
-replace('engine.py',"    if auto:\n        aa=a.copy(); bb=b.copy()","    if manual is not None: M=manual.copy(); q=-1.; method='wyrównanie z 3 punktów'\n    elif auto:\n        aa=a.copy(); bb=b.copy()")
+replace('engine.py',"    if auto:\n        aa=a.copy(); bb=b.copy()","    if manual is not None: M=manual.copy(); q=-1.; method='wyrównanie ręczne'\n    elif auto:\n        aa=a.copy(); bb=b.copy()")
 replace('engine.py',"    # Expand output canvas to include both sheets, even transformed margins.","    if abs(np.linalg.norm(M[:,0])-1.)>.001: method+=f' • skala {np.linalg.norm(M[:,0]):.5f} (sprawdź wymiar!)'\n    # Expand output canvas to include both sheets, even transformed margins.")
 
 replace('views.py',"def _similar(a,b,allow_scale=False):","def _similar_one(a,b,allow_scale=False):")
@@ -38,9 +38,10 @@ replace('bridge.py',"r,q,second=E.auto_find(a[y:v,x:u],b);","r,q,second=E.auto_f
 replace('bridge.py',"    res=[E.compare(a,b,", """    manual=None
     if req.get('anchors'):
         anchors=req['anchors']
-        if len(anchors)!=2:raise ValueError('Wskaż po trzy punkty.')
+        if len(anchors)!=2 or len(anchors[0]) not in (2,3) or len(anchors[1])!=len(anchors[0]):
+            raise ValueError('Wskaż po dwa lub trzy odpowiadające punkty na obu rysunkach.')
         for pp,im in zip(anchors,imgs):
-            if len(pp)!=3 or any(len(p)!=2 or not (0<=p[0]<im.shape[1] and 0<=p[1]<im.shape[0]) for p in pp):
+            if any(len(p)!=2 or not (0<=p[0]<im.shape[1] and 0<=p[1]<im.shape[0]) for p in pp):
                 raise ValueError('Punkty poza rysunkiem.')
         manual=ADV.manual_transform(*anchors,s['scale'])
     res=[E.compare(a,b,""")
@@ -87,27 +88,56 @@ replace('vector_engine.py',"if j not in used:record(None,b,","if j not in used a
 replace('vector_engine.py',"f'Wektor PDF • wspólne: {len(both)} • {notes}'","f'Wektor / tekst • wspólne: {len(both)} • {notes}'")
 
 replace('src/Drawing.svelte',"onzoom=null } = $props();","onzoom=null, onpoint=null, points=[] } = $props();")
-replace('src/Drawing.svelte',"function down(e){if(!image)return; if(e.button===0","function down(e){if(!image)return; if(e.button===0&&onpoint&&!e.shiftKey){onpoint(point(e));e.preventDefault();return;} if(e.button===0")
+replace('src/Drawing.svelte',"function down(e){if(!image)return; if(e.button===0","function down(e){if(!image)return; if(e.button===0&&onpoint&&!e.shiftKey){const p=point(e,false).map(Math.round);if(p[0]>=0&&p[0]<W&&p[1]>=0&&p[1]<H)onpoint(p);e.preventDefault();return;} if(e.button===0")
 replace('src/Drawing.svelte',"      {#each marks as mark}","""      {#each points as p,i}
         <circle cx={p[0]} cy={p[1]} r={Math.max(3,W/180/zoom)} fill="#0daee8" stroke="white" vector-effect="non-scaling-stroke"/>
         <text x={p[0]+5} y={p[1]-5} font-size={Math.max(9,W/90/zoom)} fill="#0daee8">{i+1}</text>
       {/each}
       {#each marks as mark}""")
 replace('src/App.svelte',"scale:false,vector:true","scale:false,vector:true,ocr:false,ocrLang:'pol+eng+deu+fra',autoViews:true")
-replace('src/App.svelte',"  let sync=$state(false)","  let anchors=$state([[],[]]), pointMode=$state(false), batchFolders=$state([null,null]), batchRows=$state([]), batchPath=$state('');\n  let sync=$state(false)")
-replace('src/App.svelte',"ignores:$state.snapshot(ignores)});","ignores:$state.snapshot(ignores),anchors:anchors.every(p=>p.length===3)?$state.snapshot(anchors):[]});")
+replace('src/App.svelte',"  let sync=$state(false)","  let anchors=$state([[],[]]), pointMode=$state(false), pointCount=$state(3), batchFolders=$state([null,null]), batchRows=$state([]), batchPath=$state('');\n  let sync=$state(false)")
+replace('src/App.svelte',"ignores:$state.snapshot(ignores)});","ignores:$state.snapshot(ignores),anchors:anchorsReady()?$state.snapshot(anchors):[]});")
 replace('src/App.svelte',"function clearAreas(){pairs=[];","function clearAreas(){anchors=[[],[]];pointMode=false;pairs=[];")
-replace('src/App.svelte',"  async function run(){","""  function setPoint(i,p){if(!busy&&pointMode){anchors[i]=anchors[i].length===3?[p]:[...anchors[i],p];invalidate();if(anchors.every(q=>q.length===3)){pointMode=false;status='Zapisano 3 pary punktów. Porównaj rewizje.';}else status='Wskaż kolejne punkty w tej samej kolejności.';}}
+replace('src/App.svelte',"  async function run(){","""  function anchorsReady(){return anchors[0].length>=2&&anchors.every(p=>p.length===(pointMode?pointCount:anchors[0].length));}
+  function startPoints(count){
+    anchors=[[],[]];pointCount=count;pointMode=true;proposals=[];invalidate();error='';
+    status=`Wskaż ${count} odpowiadające punkty na A i B w tej samej kolejności.`;
+  }
+  function setPoint(i,p){
+    if(busy||!pointMode||anchors[i].length>=pointCount)return;
+    anchors[i]=[...anchors[i],p];invalidate();error='';
+    if(anchorsReady()){
+      pointMode=false;status=`Zapisano ${pointCount} pary punktów. Porównaj rewizje.`;
+    }else{
+      status=`Punkty A: ${anchors[0].length}/${pointCount} · B: ${anchors[1].length}/${pointCount}`;
+    }
+  }
+  function undoPoint(i){
+    if(!pointMode)pointCount=anchors[0].length;
+    anchors[i]=anchors[i].slice(0,-1);pointMode=true;invalidate();error='';
+    status=`Wskaż ponownie punkt ${anchors[i].length+1} na rysunku ${i?'B':'A'}.`;
+  }
   async function chooseFolder(i){if(busy)return;try{const p=await open({directory:true,multiple:false});if(p){batchFolders[i]=p;batchRows=[];batchPath='';}}catch(e){error=String(e);}}
   async function runBatch(){if(busy||!batchFolders.every(Boolean))return;try{const folder=await open({directory:true,multiple:false});if(folder)await task('Porównywanie kompletów dokumentacji…',async()=>{batchRows=[];batchPath='';const d=await call('batch',{folders:$state.snapshot(batchFolders),folder,settings:$state.snapshot(settings)});batchRows=d.rows;batchPath=d.path;status='Zapisano zestawienie: '+d.path;});}catch(e){error=String(e);}}
-  async function run(){if(pointMode||anchors.some(p=>p.length)&&!anchors.every(p=>p.length===3)){error='Dokończ lub usuń punkty wyrównania.';return;}""")
+  async function run(){if(pointMode||anchors.some(p=>p.length)&&!anchorsReady()){error='Dokończ lub usuń punkty wyrównania.';return;}""")
 replace('src/App.svelte',"invalidate();const d=await call('compare',spec());","""invalidate();if(settings.autoViews&&!pairs.length&&!anchors[0].length&&!ignores.some(p=>p.length)){const v=await call('detect',spec());if(v.proposals.length){proposals=v.proposals;status='Sprawdź wykryte pary, zatwierdź i ponownie kliknij Porównaj.';return;}}const d=await call('compare',spec());""")
 # Rejection must allow continuing without repeated auto-detection.
 replace('src/App.svelte',"onclick={()=>proposals=[]}>Odrzuć","onclick={()=>{proposals=[];settings.autoViews=false;}}>Odrzuć")
 replace('src/App.svelte','<span class="version">0.4</span>','<span class="version">0.8 beta</span>')
 replace('src/App.svelte',"['Porównanie','Wyniki','Ustawienia']","['Porównanie','Wyniki','Foldery','Ustawienia']")
-replace('src/App.svelte','      <button class="action subtle" disabled={busy} onclick={clearAreas}>','''      <button class="action" disabled={!ready||busy} onclick={()=>{anchors=[[],[]];pointMode=!pointMode;invalidate();status=pointMode?'Kliknij 3 odpowiadające punkty na A i B.':'Wyłączono tryb punktowy.';}}>＋ <span>{pointMode?'Anuluj punkty':'Wyrównaj 3 punktami'}</span></button>
-      {#if anchors.some(p=>p.length)}<div class="area-info"><span>A {anchors[0].length}/3 · B {anchors[1].length}/3</span><button disabled={busy} onclick={()=>{anchors=[[],[]];pointMode=false;invalidate();}}>Usuń</button></div>{/if}
+replace('src/App.svelte','      <button class="action subtle" disabled={busy} onclick={clearAreas}>','''      <div class="session-buttons">
+        <button disabled={!ready||busy} onclick={()=>startPoints(2)}>Wyrównaj 2 punktami</button>
+        <button disabled={!ready||busy} onclick={()=>startPoints(3)}>Wyrównaj 3 punktami</button>
+      </div>
+      {#if pointMode||anchors.some(p=>p.length)}
+        <div class="area-info"><span>A {anchors[0].length}/{pointMode?pointCount:anchors[0].length} · B {anchors[1].length}/{pointMode?pointCount:anchors[0].length}</span>
+          <button disabled={busy} onclick={()=>{anchors=[[],[]];pointMode=false;invalidate();error='';status='Usunięto punkty wyrównania.';}}>Usuń punkty</button>
+        </div>
+        <div class="session-buttons">
+          <button disabled={busy||!anchors[0].length} onclick={()=>undoPoint(0)}>Cofnij punkt A</button>
+          <button disabled={busy||!anchors[1].length} onclick={()=>undoPoint(1)}>Cofnij punkt B</button>
+        </div>
+      {/if}
       <button class="action subtle" disabled={busy} onclick={clearAreas}>''')
 replace('src/App.svelte','onselect={r=>setSelect(i,r)} focus=','onselect={r=>setSelect(i,r)} onpoint={pointMode?p=>setPoint(i,p):null} points={anchors[i]} focus=')
 replace('src/App.svelte','  {:else}\n  <main class="settings-page">','''  {:else if tab==='Foldery'}

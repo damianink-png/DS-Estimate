@@ -139,18 +139,41 @@ def page_proposals(paths,cache):
             out.append((desc,text))
         return out
     a,b=map(signatures,docs)
+
+    def text_indices(pages):
+        indices = {}
+        for i, (_, text) in enumerate(pages):
+            if text:
+                indices.setdefault(text, []).append(i)
+        return indices
+
+    indices_a, indices_b = map(text_indices, (a, b))
+    pairs = []
+    for text, aa in indices_a.items():
+        bb = indices_b.get(text, [])
+        if len(aa) == len(bb) == 1:
+            pairs.append({'a': aa[0], 'b': bb[0], 'quality': 1.})
+
+    matched_a = {p['a'] for p in pairs}
+    matched_b = {p['b'] for p in pairs}
+    remaining_a = [i for i in range(len(a)) if i not in matched_a]
+    remaining_b = [j for j in range(len(b)) if j not in matched_b]
+
     def score(x,y):
         A,t=x;B,u=y
         if t and t==u:return 1.
         return 2*float((A&B).sum())/max(1,int(A.sum()+B.sum()))
-    scores=np.array([[score(x,y) for y in b] for x in a]);pairs=[]
-    for i,row in enumerate(scores):
-        if not len(row):continue
-        j=int(row.argmax());q=float(row[j])
-        other=max(max(np.delete(row,j),default=0),max(np.delete(scores[:,j],i),default=0))
-        if q>=.83 and q-other>=.10 and i==int(scores[:,j].argmax()):
-            pairs.append({'a':i,'b':j,'quality':q})
+
+    if remaining_a and remaining_b:
+        scores = np.array([[score(a[i], b[j]) for j in remaining_b] for i in remaining_a])
+        for i,row in enumerate(scores):
+            j=int(row.argmax());q=float(row[j])
+            other=max(max(np.delete(row,j),default=0),max(np.delete(scores[:,j],i),default=0))
+            if q>=.83 and q-other>=.10 and i==int(scores[:,j].argmax()):
+                pairs.append({'a':remaining_a[i],'b':remaining_b[j],'quality':q})
+    pairs.sort(key=lambda pair: pair['a'])
     return dict(pairs=pairs,unmatchedA=[i for i in range(len(a)) if i not in {p['a'] for p in pairs}],unmatchedB=[i for i in range(len(b)) if i not in {p['b'] for p in pairs}])
+
 
 def pdf_annotations(docs,pages):
     """Advisory text-only metadata. Do not equate to graphical symbol recognition."""

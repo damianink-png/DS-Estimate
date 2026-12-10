@@ -22,6 +22,36 @@ def test_manual_three_points():
     with pytest.raises(ValueError):A.manual_transform([[0,0],[1,1],[2,2]],b)
     with pytest.raises(ValueError):A.manual_transform(a*np.array([-1,1]),b)
 
+def test_manual_two_points_with_rotation_and_scaling():
+    b = np.array([[10., 10.], [100., 15.]])
+    a = 1.25 * (b @ np.array([[0., 1.], [-1., 0.]])) + [200., 30.]
+    transform = A.manual_transform(a, b, allow_scale=True)
+    np.testing.assert_allclose(b @ transform[:, :2].T + transform[:, 2], a)
+    with pytest.raises(ValueError, match='skali'):
+        A.manual_transform(a, b)
+    with pytest.raises(ValueError, match='6 px'):
+        A.manual_transform(a, [b[0], b[0]])
+
+
+def test_manual_two_points_compare_and_restore(tmp_path):
+    a = asymmetric()
+    b = np.rot90(a).copy()
+    paths = [tmp_path / 'a.png', tmp_path / 'b.png']
+    for path, drawing in zip(paths, (a, b)):
+        Image.fromarray(drawing).save(path)
+    anchors_a = [[30, 30], [140, 110]]
+    anchors_b = [[y, a.shape[1] - 1 - x] for x, y in anchors_a]
+    spec = dict(docs=[{'path': str(path)} for path in paths],
+                anchors=[anchors_a, anchors_b],
+                settings=dict(auto=False, vector=False, tolerance=0))
+    session = process(dict(op='save_session', folder=str(tmp_path), spec=spec), tmp_path)
+    restored = process(dict(op='load_session', path=session['path']), tmp_path)['spec']
+    assert restored['anchors'] == spec['anchors']
+    result = process(dict(op='compare', **restored), tmp_path)['results'][0]
+    assert result['method'] == 'wyrównanie ręczne'
+    assert result['added'] == result['removed'] == 0
+
+
 def asymmetric():
     m=np.full((150,220),255,np.uint8)
     cv2.rectangle(m,(12,10),(205,132),0,2);cv2.circle(m,(60,35),14,0,2)
