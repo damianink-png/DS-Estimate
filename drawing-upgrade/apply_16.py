@@ -1007,14 +1007,9 @@ replace('src/App.svelte',"""  async function drop(paths){if(busy||!paths.length)
   }""")
 replace('src/App.svelte',"if(e.payload.type==='drop')drop(e.payload.paths)","if(e.payload.type==='drop')drop(e.payload.paths,true)")
 replace('src/App.svelte',"""  let importantOnly=$state(false), reportSelection=$state({});""","""  let importantOnly=$state(false), reportSelection=$state({});
-  const reviewBookmarkKey='ds-last-revision-review-v1';
-  function readReviewBookmark(){
-    try{
-      const data=JSON.parse(localStorage.getItem(reviewBookmarkKey));
-      return data?.docs?.length===2&&data?.target?data:null;
-    }catch{return null;}
-  }
-  let reviewBookmark=$state(readReviewBookmark()), reviewIndex=$state(-1);
+  // Remove only the previous version's automatic bookmark.
+  try{localStorage.removeItem('ds-last-revision-review-v1');}catch{}
+  let reviewTarget=$state(null), reviewIndex=$state(-1);
   let guidedChanges=$derived.by(()=>{
     if(!pageSuggestions)return [];
     const queue=[];
@@ -1038,15 +1033,6 @@ replace('src/App.svelte',"""  let importantOnly=$state(false), reportSelection=$
     revisionFocus=null;
     reviewIndex=-1;
   }
-  function rememberReview(target){
-    const snapshot={
-      docs:docs.map(d=>({path:d.path,page:d.page,dpi:d.dpi,fingerprint:d.fingerprint})),
-      settings:$state.snapshot(settings),sheetSetups:$state.snapshot(sheetSetups),
-      detailed:detailedPages,target
-    };
-    reviewBookmark=snapshot;
-    try{localStorage.setItem(reviewBookmarkKey,JSON.stringify(snapshot));}catch{}
-  }
   async function openGuidedChange(index){
     const item=guidedChanges[index];
     if(!item||documentBusy||revisionLoading)return;
@@ -1058,33 +1044,9 @@ replace('src/App.svelte',"""  let importantOnly=$state(false), reportSelection=$
       if(!opened)return;
     }
     reviewIndex=index;
-    rememberReview(item.id);
+    reviewTarget=item.id;
   }
-  let resumeIndex=$derived(reviewBookmark&&docs.every((doc,i)=>doc?.fingerprint===reviewBookmark.docs[i].fingerprint)
-    ?guidedChanges.findIndex(item=>item.id===reviewBookmark.target):-1);
-  async function resumeReview(){
-    if(!reviewBookmark||busy||documentBusy||revisionLoading)return;
-    if(resumeIndex>=0){
-      await browsePages();
-      await openGuidedChange(resumeIndex);
-      return;
-    }
-    const saved=$state.snapshot(reviewBookmark);
-    let loaded=false;
-    await task('Wznawianie przeglądu…',async()=>{
-      const next=await Promise.all(saved.docs.map((d,i)=>loadOne(i,d.path,d.page,d.dpi)));
-      if(next.some((doc,i)=>doc.fingerprint!==saved.docs[i].fingerprint)){
-        throw Error('Pliki zmieniły się od ostatniego przeglądu. Wczytaj je ponownie.');
-      }
-      docs=next;settings={...settings,...saved.settings};clearAreas();tab='Porównanie';
-      sheetSetups=saved.sheetSetups||{};detailedPages=!!saved.detailed;loaded=true;
-    });
-    if(!loaded)return;
-    await runPrimary();
-    const index=guidedChanges.findIndex(item=>item.id===saved.target);
-    if(index>=0)await openGuidedChange(index);
-    else status='Porównano dokumenty. Poprzedniej zmiany nie udało się odnaleźć w wynikach.';
-  }""")
+  let resumeIndex=$derived(guidedChanges.findIndex(item=>item.id===reviewTarget));""")
 replace('src/App.svelte',"""      revisionFocus={...entry,...data,key};
     }catch(e){error=String(e);}
     finally{revisionLoading=false;}""","""      revisionFocus={...entry,...data,key};
@@ -1135,9 +1097,6 @@ replace('src/App.svelte',"""      <b>Przegląd stron · {pageSuggestions.pairs.l
       {#if guidedChanges.length}<button class="primary" disabled={documentBusy||revisionLoading} onclick={()=>openGuidedChange(Math.max(0,resumeIndex))}>{resumeIndex>=0?'Kontynuuj przegląd':'Zacznij przegląd'}</button>{/if}""")
 replace('src/App.svelte',"""    {#if documentBusy||Object.keys(documentResults).length}<div role="status">{status}</div>{/if}""","""    <div class="revision-source-labels"><span>A · {docs[0]?.name}</span><span>B · {docs[1]?.name}</span></div>
     {#if documentBusy||Object.keys(documentResults).length}<div role="status">{status}</div>{/if}""")
-replace('src/App.svelte',"""<div class="header-right"><button disabled={busy||!docs.some(Boolean)}""","""<div class="header-right">
-  {#if reviewBookmark}<button disabled={busy||documentBusy} onclick={resumeReview}>Wznów przegląd</button>{/if}
-  <button disabled={busy||!docs.some(Boolean)}""")
 replace('src/App.svelte',"""title="Ctrl+Enter">{multiPagePdf?'Porównaj cały PDF':'Porównaj rewizje'}</button>
       </div>""","""title="Ctrl+Enter">{multiPagePdf?'Porównaj cały PDF':'Porównaj rewizje'}</button>
         {#if ready}<button class="swap-revisions" disabled={busy||pointMode||viewTarget!==null} onclick={()=>swapRevisions()}>Zamień A/B</button>{/if}
@@ -1150,3 +1109,93 @@ with Path('src/style.css').open('a',encoding='utf-8') as f:
 .revision-source-labels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;font-size:12px;color:var(--muted)}
 .revision-source-labels span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 """)
+
+replace('src/App.svelte','reportSelection={};closeRevisionDetail();','reportSelection={};reviewTarget=null;closeRevisionDetail();')
+replace('src/App.svelte',"""    if(multiPagePdf){
+      await browsePages();""","""    if(multiPagePdf){
+      await browsePages(true);""")
+replace('src/App.svelte','  async function browsePages(){','''  let browseReportsFirst=$state(false);
+  async function browsePages(automatic=false){''')
+replace('src/App.svelte',"""    pageBrowser=true;
+  }
+  function loadVisibleThumbnails""","""    browseReportsFirst=automatic===true||Object.keys(documentResults).length>0;
+    pageBrowser=true;
+  }
+  function loadVisibleThumbnails""")
+replace('src/App.svelte',"""if(generation!==browserGeneration||!pageBrowser)return;""","""if(generation!==browserGeneration||!pageBrowser||documentBusy)return;""")
+replace('src/App.svelte',"""<section class="page-browser-row" id={'revision-page-'+index} use:loadVisibleThumbnails={{row,index}}>""","""<section class="page-browser-row" id={'revision-page-'+index}>""")
+replace('src/App.svelte',"""          <details class="page-source-previews" open={!documentResults[index]}>
+            <summary>Podgląd źródeł</summary>
+          <div class="page-browser-images">""","""          {#if !documentBusy}
+          <details class="page-source-previews" open={!browseReportsFirst&&!documentResults[index]}>
+            <summary>Podgląd źródeł</summary>
+          <div class="page-browser-images" use:loadVisibleThumbnails={{row,index}}>""")
+replace('src/App.svelte',"""          </details>
+        </section>
+      {/each}
+    </div>
+  </dialog>
+{/if}
+{#if allOpen}""","""          </details>
+          {/if}
+        </section>
+      {/each}
+    </div>
+  </dialog>
+{/if}
+{#if allOpen}""")
+
+# The document view needs thumbnails and counts, while the single-page viewer
+# still needs full-resolution result files and its persistent session manifest.
+replace('bridge.py','def process(req,cache,render_cache=None):','def process(req,cache,render_cache=None,preview_output=None):')
+replace('bridge.py',"""            raster=process({'op':'compare',**page_request,**setup,'locateChanges':True},
+                           scratch,render_cache=cache)
+            from numpy import asarray
+            with Image.open(scratch/'result_0.png') as im:
+                im.thumbnail((1000,760))
+                src=png(asarray(im))""","""            thumbnails={}
+            raster=process({'op':'compare',**page_request,**setup,'locateChanges':True},
+                           scratch,render_cache=cache,preview_output=thumbnails)
+            from numpy import asarray
+            src=png(asarray(thumbnails[0]))""")
+replace('bridge.py',"""            for i in range(len(setup['pairs'])):
+                with Image.open(scratch/f'result_{i+1}.png') as im:
+                    im.thumbnail((680,510))
+                    hint=R12.removed_diagonals(asarray(im))
+                    geometry.append('Znikające, zbiegające się przekątne' if hint>=4 else '')
+                    previews.append(png(asarray(im)))""","""            for i in range(len(setup['pairs'])):
+                image=asarray(thumbnails[i+1])
+                hint=R12.removed_diagonals(image)
+                geometry.append('Znikające, zbiegające się przekątne' if hint>=4 else '')
+                previews.append(png(image))""")
+replace('bridge.py',"""        for c in r.changes:
+            c["impact"]=I13.classify(c)
+            hint=R12.technical_hint(c)
+            if hint:c["technical"]=hint
+        Image.fromarray(r.image).save(cache/f'result_{i}.png');results.append(""","""        if preview_output is None:
+            for c in r.changes:
+                c["impact"]=I13.classify(c)
+                hint=R12.technical_hint(c)
+                if hint:c["technical"]=hint
+            Image.fromarray(r.image).save(cache/f'result_{i}.png')
+        elif i<=len(pairs):
+            image=Image.fromarray(r.image)
+            image.thumbnail((680,510) if i else (1000,760))
+            preview_output[i]=image
+        results.append(""")
+replace('bridge.py',"""    data['identity']=I13.result_identity(data)""","""    if preview_output is not None:
+        return data
+    data['identity']=I13.result_identity(data)""")
+
+replace('bridge.py','def process(req,cache,render_cache=None,preview_output=None):','def process(req,cache,render_cache=None,preview_output=None,prepared=None):')
+replace('bridge.py',"""            detection=process({'op':'detect',**page_request},scratch,render_cache=cache) if not saved and options.get('autoViews',True) else {}""","""            prepared_sources={}
+            detection=process({'op':'detect',**page_request},scratch,prepared=prepared_sources) if not saved and options.get('autoViews',True) else {}""")
+replace('bridge.py',"""                           scratch,render_cache=cache,preview_output=thumbnails)""","""                           scratch,preview_output=thumbnails,prepared=prepared_sources)""")
+replace('bridge.py',"""    docs,imgs=zip(*(S10.cached_render(d,s['dpi'],render_cache or cache) for d in specs));a,b=imgs""","""    if prepared is None:
+        docs,imgs=zip(*(S10.cached_render(d,s['dpi'],render_cache or cache) for d in specs))
+    else:
+        key=tuple((d['path'],d.get('page',0),f,s['dpi']) for d,f in zip(specs,fingerprints))
+        if key not in prepared:
+            prepared[key]=tuple(zip(*(render(d,s['dpi']) for d in specs)))
+        docs,imgs=prepared[key]
+    a,b=imgs""")
