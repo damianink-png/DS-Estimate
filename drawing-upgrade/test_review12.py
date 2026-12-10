@@ -65,3 +65,68 @@ def test_revision_pdf_exports_two_marked_fragments(tmp_path):
     with pymupdf.open(r['path']) as report:
         assert len(report)==1 and len(report[0].get_images())==2
         assert 'Możliwy wymiar' in report[0].get_text()
+
+
+def test_dense_sheet_keeps_one_changed_dimension(tmp_path):
+    from types import SimpleNamespace
+    import engine
+
+    docs = []
+    for side in range(2):
+        path = tmp_path / f'dense-{side}.pdf'
+        with pymupdf.open() as pdf:
+            page = pdf.new_page(width=1200, height=800)
+            writer = pymupdf.TextWriter(page.rect)
+            for i in range(1500):
+                point = (10 + 35 * (i % 32), 14 + 16 * (i // 32))
+                writer.append(point, '105' if side and i == 1499 else '100', fontsize=7)
+            writer.write_text(page)
+            pdf.save(path)
+        docs.append(engine.open_document(path))
+    image = np.empty((800, 1200), np.uint8)
+    identity = engine.shift(0, 0)
+    raster = SimpleNamespace(transform_a=identity, transform_b=identity)
+    rows = R.located_pdf_changes(docs, [0, 0], [image, image], [raster], [], [[], []])
+    assert [(row['old'], row['new']) for row in rows] == [('100', '105')]
+
+
+def test_rotated_dimension_with_aligned_pages(tmp_path):
+    import engine
+    from types import SimpleNamespace
+
+    docs, shapes, transforms = [], [], []
+    for side, rotation in enumerate((0, 90)):
+        path = tmp_path / f'rotated-{side}.pdf'
+        with pymupdf.open() as pdf:
+            page = pdf.new_page(width=240, height=160)
+            page.insert_text((50, 80), ('100', '105')[side])
+            page.set_rotation(rotation)
+            m = page.derotation_matrix
+            transforms.append(np.array([[m.a, m.c, m.e], [m.b, m.d, m.f]]))
+            shapes.append(np.empty((int(page.rect.height), int(page.rect.width)), np.uint8))
+            pdf.save(path)
+        docs.append(engine.open_document(path))
+    raster = SimpleNamespace(transform_a=transforms[0], transform_b=transforms[1])
+    rows = R.located_pdf_changes(docs, [0, 0], shapes, [raster], [], [[], []])
+    assert [(row['old'], row['new']) for row in rows] == [('100', '105')]
+
+
+def test_nearby_labels_match_exhaustive_reference():
+    rng = np.random.default_rng(42)
+    for count_a, count_b in [(1, 1), (12, 19), (80, 51)]:
+        def labels(count):
+            return [({'id': i, 'size': 10, 'color': 0}, point, np.array([1., 0.]))
+                    for i, point in enumerate(rng.integers(0, 60, size=(count, 2)))]
+        a, b = labels(count_a), labels(count_b)
+        distances = np.linalg.norm(np.array([x[1] for x in a])[:, None] -
+                                   np.array([x[1] for x in b]), axis=2)
+        distances[distances > 12.5] = np.inf
+        expected = []
+        for i, row in enumerate(distances):
+            j = row.argmin()
+            if not np.isfinite(row[j]) or distances[:, j].argmin() != i:
+                continue
+            alternatives = np.r_[np.delete(row, j), np.delete(distances[:, j], i)]
+            if alternatives.min(initial=np.inf) >= row[j] + 3:
+                expected.append((i, j))
+        assert [(a['id'], b['id']) for a, b in R.nearby_label_pairs(a, b)] == expected

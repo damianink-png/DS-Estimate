@@ -37,7 +37,6 @@ def review_entries(data,reviewed,comments):
 
 def review_report(out,data,cache,reviewed,comments):
     import pymupdf as fitz
-    import csv
     from advanced import safe_cell
     from matplotlib import font_manager
     entries=review_entries(data,reviewed,comments)
@@ -101,6 +100,43 @@ def circle_changes(docs,pages,tol):
     return out,('Okręgi CAD: zgodny środek WCS, jednoznaczne dopasowanie i jawne jednostki; nie przesądza, czy okrąg jest otworem.' if out else '')
 
 
+def nearby_label_pairs(left, right):
+    """Match mutually closest compatible labels with a three-pixel ambiguity margin."""
+    # Sorted X positions bound each search to a strip around the old label.
+    order = np.argsort([point[0] for _, point, _ in right])
+    points = np.array([right[i][1] for i in order])
+    xs = points[:, 0]
+    best_left = [[math.inf, math.inf, None] for _ in left]
+    best_right = [[math.inf, math.inf, None] for _ in right]
+
+    def consider(best, distance, index):
+        if distance < best[0]:
+            best[:] = distance, best[0], index
+        elif distance < best[1]:
+            best[1] = distance
+
+    for ai, (a, point, direction) in enumerate(left):
+        radius = max(10, a['size'] * 1.25)
+        first = xs.searchsorted(point[0] - radius)
+        last = xs.searchsorted(point[0] + radius, side='right')
+        distances = np.linalg.norm(points[first:last] - point, axis=1)
+        for offset in np.flatnonzero(distances <= radius):
+            bi = order[first + offset]
+            b, _, other = right[bi]
+            cosine = abs(direction @ other) / max(1e-9, np.linalg.norm(direction) * np.linalg.norm(other))
+            if cosine > .97 and a['color'] == b['color'] and abs(a['size'] / b['size'] - 1) < .35:
+                distance = distances[offset]
+                consider(best_left[ai], distance, bi)
+                consider(best_right[bi], distance, ai)
+
+    for ai, (distance, alternate, bi) in enumerate(best_left):
+        if bi is None:
+            continue
+        _, reverse_alternate, reverse_index = best_right[bi]
+        if reverse_index == ai and min(alternate, reverse_alternate) >= distance + 3:
+            yield left[ai][0], right[bi][0]
+
+
 def located_pdf_changes(docs, pages, images, rasters, pairs, ignores):
     """Match native numeric spans in aligned coordinates and locate weld IDs."""
     import pymupdf as fitz
@@ -114,10 +150,12 @@ def located_pdf_changes(docs, pages, images, rasters, pairs, ignores):
             page = pdf[index]
             factors = np.array([image.shape[1]/page.rect.width,image.shape[0]/page.rect.height])
             units.append(bool(re.search(r'(?:Measure|Jednostka)\s*:\s*mm\b', page.get_text(), re.I)))
+            rotation = page.rotation_matrix
+            axes = np.array([[rotation.a, rotation.c], [rotation.b, rotation.d]])
             spans = []
             for block in page.get_text('dict',flags=0)['blocks']:
                 for line in block.get('lines',()):
-                    direction = np.array(line['dir'])
+                    direction = (axes @ line['dir']) * factors
                     for span in line['spans']:
                         text = span['text'].strip()
                         tags = welds.findall(text)
@@ -149,24 +187,7 @@ def located_pdf_changes(docs, pages, images, rasters, pairs, ignores):
         aa,bb = candidates
         if not aa or not bb:
             continue
-        coords = np.array([point for _,point,_ in bb])
-        distances = np.full((len(aa),len(bb)),np.inf) if len(aa)*len(bb)<=2_000_000 else None
-        if distances is None:
-            continue
-        for ai,(a,point,direction) in enumerate(aa):
-            d = np.linalg.norm(coords-point,axis=1)
-            for bi in np.flatnonzero(d<=max(10,a['size']*1.25)):
-                b,_,other = bb[bi]
-                dot = abs(direction@other)/max(1e-9,np.linalg.norm(direction)*np.linalg.norm(other))
-                if dot>.97 and a['color']==b['color'] and abs(a['size']/b['size']-1)<.35:
-                    distances[ai,bi] = d[bi]
-        for ai,row in enumerate(distances):
-            bi=int(row.argmin()); cost=row[bi]
-            if not np.isfinite(cost) or distances[:,bi].argmin()!=ai:
-                continue
-            if min(np.delete(row,bi).min(initial=np.inf),np.delete(distances[:,bi],ai).min(initial=np.inf))<cost+3:
-                continue
-            a,b = aa[ai][0],bb[bi][0]
+        for a,b in nearby_label_pairs(aa,bb):
             x,y = a['text'],b['text']
             if x==y or re.sub(r'[\d.,\s]','',x)!=re.sub(r'[\d.,\s]','',y):
                 continue

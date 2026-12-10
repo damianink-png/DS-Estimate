@@ -475,14 +475,7 @@ replace('src/App.svelte','  async function matchPages(){', '''  let pageBrowser=
   }
   async function choosePageRow(row){
     closePageBrowser();
-    if(row.p){
-      await openPair(row.p);
-      return;
-    }
-    const {side,page}=row.items[0];
-    const previous=pageSuggestions;
-    await load(side,docs[side].path,page);
-    pageSuggestions=previous;
+    await switchPages(row.items);
   }
   async function matchPages(){''')
 replace('src/App.svelte',"""pageSuggestions=await call('match_pages',{paths:docs.map(d=>d.path)});""","""const suggestions=await call('match_pages',{paths:docs.map(d=>d.path)});
@@ -650,14 +643,6 @@ replace('src/App.svelte','          {#if pageThumbErrors[index]}','''          {
           {#if pageThumbErrors[index]}''')
 with Path('src/style.css').open('a',encoding='utf-8') as f:
     f.write('\n.page-diff{display:block;width:100%;max-height:70vh;object-fit:contain;background:var(--canvas)}\n')
-replace('src/App.svelte',"""const previous=pageSuggestions;clearAreas();pageSuggestions=previous;status='Wczytano proponowaną parę.';""","""const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs;
-    clearAreas();pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;
-    status='Wczytano proponowaną parę.';""")
-replace('src/App.svelte',"""    const previous=pageSuggestions;
-    await load(side,docs[side].path,page);
-    pageSuggestions=previous;""","""    const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs;
-    await load(side,docs[side].path,page);
-    pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;""")
 
 replace('bridge.py','        named=[]\n        if all(d.kind','        named,unmatched=[], [[],[]]\n        if all(d.kind')
 replace('bridge.py',"named=AD11.named_view_pairs(docs,pages,imgs,excludes,s['scale'],regions)","named,unmatched=AD11.named_view_pairs(docs,pages,imgs,excludes,s['scale'],regions)")
@@ -785,12 +770,6 @@ replace('src/App.svelte',"""documentResults[index]=await call('compare_page',{do
           documentResults[index]=await call('compare_page',{docs:specs,settings:settingsSnapshot,detailed:detailedPages,
                                                             viewSetup:viewSetup?$state.snapshot(viewSetup):null});""")
 replace('src/App.svelte',"""closePageBrowser();scaledViews=[];documentResults={};""","""closePageBrowser();scaledViews=[];documentResults={};sheetSetups={};reportSelection={};revisionFocus=null;""")
-replace('src/App.svelte',"""const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs;
-    clearAreas();pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;""","""const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs,setups=sheetSetups,selection=reportSelection;
-    clearAreas();pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;
-    sheetSetups=setups;reportSelection=selection;restoreSheet(p.a,p.b);""")
-# Capture the old page before assigning the new docs inside the existing openPair flow.
-replace('src/App.svelte',"""async function openPair(p){await task('Wczytywanie pary stron…',async()=>{docs=""","""async function openPair(p){rememberSheet();await task('Wczytywanie pary stron…',async()=>{docs=""")
 replace('src/App.svelte',"""spec:spec(),review:identity?""","""spec:{...spec(),sheetSetups:$state.snapshot(sheetSetups)},review:identity?""")
 replace('src/App.svelte',"""scaledViews=s.scaledViews||[];""","""scaledViews=s.scaledViews||[];sheetSetups=s.sheetSetups||{};""")
 replace('src/App.svelte',"""<button class="primary" onclick={compareDocument} disabled={documentBusy||!pageSuggestions.pairs.length}>Porównaj wszystkie pary</button>""","""<button class="primary" onclick={compareDocument} disabled={documentBusy||!pageSuggestions.pairs.length}>Porównaj wszystkie pary</button>
@@ -1493,11 +1472,6 @@ replace('src/App.svelte',"""  function closePageBrowser(){
     pairingDraft=null;
     browserGeneration++;""")
 replace('src/App.svelte',"""closePageBrowser();scaledViews=[];documentResults={};""","""closePageBrowser();scaledViews=[];documentResults={};documentOptions=null;""")
-replace('src/App.svelte',"""const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs,setups=sheetSetups,selection=reportSelection;
-    clearAreas();pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;
-    sheetSetups=setups;reportSelection=selection;restoreSheet(p.a,p.b);""","""const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs,setups=sheetSetups,selection=reportSelection,options=documentOptions;
-    clearAreas();pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;
-    sheetSetups=setups;reportSelection=selection;documentOptions=options;restoreSheet(p.a,p.b);""")
 replace('src/App.svelte',"""    <div class="revision-source-labels"><span>A · {docs[0]?.name}</span><span>B · {docs[1]?.name}</span></div>""","""    <div class="revision-source-labels"><span>A · {docs[0]?.name}</span><span>B · {docs[1]?.name}</span></div>
     {#if pairingDraft}
       <form class="page-pair-editor" onsubmit={e=>{e.preventDefault();confirmPagePair();}}>
@@ -1522,12 +1496,36 @@ replace('src/App.svelte',"""            <button disabled={busy||documentBusy} on
             <button disabled={busy||documentBusy} onclick={()=>choosePageRow(row)}>{row.p?'Otwórz parę do analizy':'Otwórz stronę'}</button>""")
 with Path('src/style.css').open('a',encoding='utf-8') as f:
     f.write('\n.page-pair-editor{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;border:1px solid var(--line);border-radius:8px}.page-pair-editor small{color:var(--muted)}\n')
-replace('src/App.svelte',"""    const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs;
-    await load(side,docs[side].path,page);
-    pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;""","""    rememberSheet();
-    const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs,
-          setups=sheetSetups,selection=reportSelection,options=documentOptions;
-    await load(side,docs[side].path,page);
-    pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;
-    sheetSetups=setups;reportSelection=selection;documentOptions=options;
-    restoreSheet(docs[0].page,docs[1].page);""")
+
+replace('src/App.svelte', """  async function openPair(p){await task('Wczytywanie pary stron…',async()=>{docs=await Promise.all([loadOne(0,docs[0].path,p.a),loadOne(1,docs[1].path,p.b)]);const previous=pageSuggestions;clearAreas();pageSuggestions=previous;status='Wczytano proponowaną parę.';});}""", """  async function switchPages(items){
+    await task('Wczytywanie stron…', async()=>{
+      rememberSheet();
+      const next=[...docs];
+      for(const {side,page} of items){
+        const source=docs[side];
+        if(page!==source.page || source.dpi!==settings.dpi){
+          next[side]=await loadOne(side,source.path,page);
+          if(next[side].fingerprint!==source.fingerprint){
+            throw new Error('Plik źródłowy zmienił się. Wczytaj go ponownie.');
+          }
+        }
+      }
+      docs=next;
+      clearSheet();
+      if(ready)restoreSheet(docs[0].page,docs[1].page);
+      tab='Porównanie';
+      status='Wczytano wybrane strony.';
+    });
+  }""")
+replace('src/App.svelte', 'onchange={e=>load(i,d.path,+e.currentTarget.value)}',
+        '''onchange={async e=>{const select=e.currentTarget; await switchPages([{side:i,page:+select.value}]); select.value=String(docs[i].page);}}''')
+replace('src/App.svelte', """function clearAreas(){pendingReview=null;alignmentOpen=false;proposalsHandled=false;anchors=[[],[]];pointMode=false;viewPoints=[];viewTarget=null;viewFocus=null;viewPreview=null;closePageBrowser();scaledViews=[];documentResults={};documentOptions=null;sheetSetups={};reportSelection={};reviewTarget=null;panelDetail=null;categoryFilter='Wszystkie';closeRevisionDetail();pageThumbs={};pageThumbErrors={};pageSuggestions=null;pairs=[];ignores=[[],[]];proposals=[];selected=[null,null];matchFocus=null;invalidate();}""", """function clearSheet(){
+    pendingReview=null;alignmentOpen=false;proposalsHandled=false;anchors=[[],[]];pointMode=false;
+    viewPoints=[];viewTarget=null;viewFocus=null;viewPreview=null;scaledViews=[];
+    pairs=[];ignores=[[],[]];proposals=[];selected=[null,null];matchFocus=null;invalidate();
+  }
+  function clearAreas(){
+    clearSheet();closePageBrowser();closeRevisionDetail();
+    documentResults={};documentOptions=null;sheetSetups={};reportSelection={};reviewTarget=null;
+    panelDetail=null;categoryFilter='Wszystkie';pageThumbs={};pageThumbErrors={};pageSuggestions=null;
+  }""")

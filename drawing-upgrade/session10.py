@@ -2,7 +2,7 @@
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from pathlib import Path
-import hashlib,json,os,tempfile,math,re
+import hashlib,json,os,math,re
 import cv2,numpy as np
 from PIL import Image
 import engine as E
@@ -137,10 +137,10 @@ def page_proposals(paths,cache):
     if any(len(d.pages)>60 for d in docs):raise ValueError('Limit: 60 stron na dokument.')
     def signatures(d):
         if d.kind!='pdf':
-            return [(None,'',None) for _ in d.pages]
+            return [('', None)] * len(d.pages)
         import pymupdf
         with pymupdf.open(d.path) as pdf:
-            return [(None,' '.join(page.get_text().casefold().split()),pdf_sheet_key(page))
+            return [(' '.join(page.get_text().casefold().split()),pdf_sheet_key(page))
                     for page in pdf]
     a,b=map(signatures,docs)
 
@@ -159,7 +159,7 @@ def page_proposals(paths,cache):
     remaining_a = list(range(len(a)))
     remaining_b = list(range(len(b)))
     pairs = []
-    for field, method in ((2, 'Numer arkusza i plik DWG w tabliczce'), (1, 'Identyczny tekst')):
+    for field, method in ((1, 'Numer arkusza i plik DWG w tabliczce'), (0, 'Identyczny tekst')):
         matched = unique_matches(field, remaining_a, remaining_b, method)
         pairs.extend(matched)
         used_a = {p['a'] for p in matched}
@@ -183,7 +183,10 @@ def page_proposals(paths,cache):
             if q>=.83 and q-other>=.10 and i==int(scores[:,j].argmax()):
                 pairs.append({'a':remaining_a[i],'b':remaining_b[j],'quality':q})
     pairs.sort(key=lambda pair: pair['a'])
-    return dict(pairs=pairs,unmatchedA=[i for i in range(len(a)) if i not in {p['a'] for p in pairs}],unmatchedB=[i for i in range(len(b)) if i not in {p['b'] for p in pairs}])
+    used_a = {p['a'] for p in pairs}
+    used_b = {p['b'] for p in pairs}
+    return dict(pairs=pairs, unmatchedA=[i for i in remaining_a if i not in used_a],
+                unmatchedB=[i for i in remaining_b if i not in used_b])
 
 
 def pdf_annotations(docs,pages):

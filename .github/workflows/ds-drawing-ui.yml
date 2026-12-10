@@ -42,7 +42,7 @@ jobs:
           npm install --no-save playwright
           npx playwright install --with-deps chromium
           cp ../drawing-ui/ui_server.py .
-          cp ../drawing-ui/ui_test.mjs .
+          cp ../drawing-ui/{ui_test,page_navigation}.mjs .
           cp ../drawing-ui/test-adapter.js src/
           python - <<'PY'
           from pathlib import Path
@@ -60,6 +60,7 @@ jobs:
           trap 'kill $! || true' EXIT
           for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:8765/api/startup >/dev/null; then break; fi; sleep 1; done
           node ui_test.mjs
+          node page_navigation.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
