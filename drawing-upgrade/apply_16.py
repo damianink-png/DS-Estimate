@@ -93,3 +93,27 @@ replace('src/App.svelte','{#if detail}\n  <section class="source-detail"', '''{#
   <section class="source-detail"''')
 with Path('src/style.css').open('a',encoding='utf-8') as f:f.write('\n.hd-rows{overflow:auto;min-height:0;flex:1}.source-detail p{margin:4px 0}\n')
 with Path('README.md').open('a',encoding='utf-8') as f:f.write('\n- Analiza HD całych równych stron PDF bez wyrównania, do 150 mln pikseli, 200–600 DPI. Natywne renderowanie kafelków z halo i liczenie rdzeni. Osobny wynik, bez masek i par rzutów, nie zastępuje zwykłego porównania.\n')
+
+
+replace('bridge.py',"""    elif s['vector'] and {d.kind for d in docs}=={'pdf','cad'}:
+        if pairs or any(ignores):note='Mieszane PDF/CAD: odcinki dostępne dla całego arkusza, bez masek i par rzutów. Pozostawiono pełny raster.'
+        else:
+            try:
+                mr,note=M14.mixed_compare(docs,[int(d.get('page',0)) for d in specs],imgs,raster[0],s['dpi'],s['vectorTolerance']);res.append(mr)
+                try:
+                    cr,cnote=M14.mixed_compare(docs,[int(d.get('page',0)) for d in specs],imgs,raster[0],s['dpi'],s['vectorTolerance'],curves=True);res.append(cr);note+=' '+cnote
+                except Exception as e:note+=' Krzywe nieporównane: '+str(e)
+            except Exception as e:note='Nie wykonano porównania odcinków PDF/CAD: '+str(e)""","""    elif s['vector'] and {d.kind for d in docs}=={'pdf','cad'}:
+        note=''
+        if pairs or any(ignores):note='Mieszane PDF/CAD: porównanie wektorowe tylko wewnątrz jawnych par rzutów. Poza nimi pozostawiono pełny raster. '
+        try:
+            pages=[int(d.get('page',0)) for d in specs]
+            prepared=M14.prepare_items(docs,pages,imgs,s['dpi'])
+            tasks=list(zip(raster[1:],pairs)) if pairs else [(raster[0],None)] if not any(ignores) else []
+            for rr,region in tasks:
+                for curves in (False,True):
+                    try:
+                        result,n=M14.mixed_compare(docs,pages,imgs,rr,s['dpi'],s['vectorTolerance'],curves=curves,region=region,prepared=prepared);res.append(result);note+=' '+n
+                    except Exception as e:note+=' '+rr.name+': '+str(e)
+        except Exception as e:note+=' Nie wykonano porównania PDF/CAD: '+str(e)""")
+with Path('README.md').open('a',encoding='utf-8') as f:f.write('\n- Mieszane PDF/CAD: odcinki i ścieżki także dla ręcznie potwierdzonych par rzutów. Niskie pokrycie jest sygnalizowane w każdym wyniku; porównanie poza parami/maskami pozostaje rastrowe.\n')
