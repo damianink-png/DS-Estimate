@@ -51,3 +51,12 @@ def test_bom_uses_stable_part_number_when_position_changes(monkeypatch):
     assert [r['field'] for r in rows] == ['BOM poz. 26 → 4','BOM poz. 26']
     assert rows[0]['old']=='Pozycja: 26 | Finish: Paint'
     assert rows[1]['old']=='' and rows[1]['new']=='Part No.: PART-B'
+
+
+def test_view_caption_description_takes_precedence_over_reused_label():
+    box = (0,0,20,10)
+    old = {'C-C': ('1:5',box,'hollow square profile'),
+           'B-B': ('1:5',box,'head plate')}
+    new = {'A-A': ('1:4',box,'hollow square profile'),
+           'B-B': ('1:4',box,'corner plate')}
+    assert A.match_view_captions(old,new)==[('C-C','A-A',True)]

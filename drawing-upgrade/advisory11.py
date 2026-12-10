@@ -112,17 +112,48 @@ def view_captions(page):
     labels = {}
     repeated = set()
     pattern = re.compile(r'^([A-Z][A-Z0-9]{0,3}(?:[-–][A-Z][A-Z0-9]{0,3})?)\s+(\d+)\s*:\s*(\d+)(?:\s*\(.*\))?$')
-    for block in page.get_text('dict', flags=0)['blocks']:
-        for line in block.get('lines', ()):
-            match = pattern.fullmatch(' '.join(''.join(s['text'] for s in line['spans']).split()))
-            if not match:
+    lines = [(' '.join(''.join(s['text'] for s in line['spans']).split()), line['bbox'])
+             for block in page.get_text('dict', flags=0)['blocks'] for line in block.get('lines', ())]
+    for text, box in lines:
+        match = pattern.fullmatch(text)
+        if not match:
+            continue
+        label, a, b = match.groups()
+        label = label.replace('–','-')
+        if label in labels:
+            repeated.add(label)
+        x,y,u,v = box
+        nearby = []
+        for desc,(xx,yy,uu,_) in lines:
+            if not 0<=yy-v<=max(4,(v-y)*.6) or abs((xx+uu-x-u)/2)>max(6,(v-y)*.75):
                 continue
-            label, a, b = match.groups()
-            label = label.replace('–','-')
-            if label in labels:
-                repeated.add(label)
-            labels[label] = (f'{a}:{b}', line['bbox'])
+            if pattern.fullmatch(desc) or sum(c.isalpha() for c in desc)<5:
+                continue
+            nearby.append((yy-v,' '.join(re.findall(r'[^\W_]+',desc.casefold()))))
+        description = min(nearby)[1] if nearby else ''
+        labels[label] = (f'{a}:{b}',box,description)
     return {k:v for k,v in labels.items() if k not in repeated}
+
+
+def match_view_captions(a, b):
+    """Prefer a unique description over labels that can be reused after renumbering."""
+    def by_description(captions):
+        grouped = {}
+        for label,(_,_,desc) in captions.items():
+            if desc:
+                grouped.setdefault(desc, []).append(label)
+        return grouped
+
+    left,right = by_description(a),by_description(b)
+    pairs = [(aa[0],right[desc][0],True) for desc,aa in left.items()
+             if len(aa)==len(right.get(desc,()))==1]
+    used_a = {x for x,_,_ in pairs}
+    used_b = {y for _,y,_ in pairs}
+    for label in sorted((a.keys() & b.keys()) - used_a - used_b):
+        da,db = a[label][2],b[label][2]
+        if not da or not db or da==db:
+            pairs.append((label,label,bool(da and da==db)))
+    return pairs
 
 
 def pdf_content_annotations(docs, pages):
@@ -138,8 +169,13 @@ def pdf_content_annotations(docs, pages):
             statuses.append(' '.join(status[0].split()) if status else '')
 
     aa, bb = captions
-    result = [{'field': f'Skala widoku {key}', 'old': aa[key][0], 'new': bb[key][0]}
-              for key in sorted(aa.keys() & bb.keys()) if aa[key][0] != bb[key][0]]
+    result = []
+    for left,right,_ in match_view_captions(aa,bb):
+        label = left if left==right else f'{left} → {right}'
+        if left!=right:
+            result.append({'field':'Oznaczenie widoku','old':left,'new':right})
+        if aa[left][0]!=bb[right][0]:
+            result.append({'field':f'Skala widoku {label}','old':aa[left][0],'new':bb[right][0]})
     if all(statuses) and statuses[0]!=statuses[1]:
         result.append({'field':'Status rewizji w tabliczce','old':statuses[0],'new':statuses[1]})
     old, new = welds
@@ -154,17 +190,16 @@ def named_view_pairs(docs, pages, images, excludes, allow_scale, regions_by_side
     import pymupdf
     import views
 
-    matches = []
+    matches, caption_sets = [], []
     for doc, index, image, skip, regions in zip(docs, pages, images, excludes, regions_by_side):
         with pymupdf.open(doc.path) as pdf:
             page = pdf[index]
             captions = view_captions(page)
-            if not captions:
-                return []
+            caption_sets.append(captions)
             h, w = image.shape
             factor = np.array([w/page.rect.width, h/page.rect.height])
             labels = {}
-            for name,(scale,bbox) in captions.items():
+            for name,(scale,bbox,_) in captions.items():
                 pt = pymupdf.Point((bbox[0]+bbox[2])/2,(bbox[1]+bbox[3])/2) * page.rotation_matrix
                 labels[name] = (scale, np.array([pt.x,pt.y])*factor)
         found = {}
@@ -207,24 +242,48 @@ def named_view_pairs(docs, pages, images, excludes, allow_scale, regions_by_side
         matches.append(found)
     aa, bb = matches
     out=[]
-    for label in sorted(aa.keys() & bb.keys()):
-        a, scale_a=aa[label]
-        b, scale_b=bb[label]
+    for left,right,description_match in match_view_captions(*caption_sets):
+        if left not in aa or right not in bb:
+            continue
+        a, scale_a=aa[left]
+        b, scale_b=bb[right]
         scaled = scale_a!=scale_b
         crops = [views.crop(im,r) for im,r in zip(images,(a,b))]
         factor = min(1.,500/max(max(c.shape) for c in crops))
         small = [cv2.resize(c,None,fx=factor,fy=factor,interpolation=cv2.INTER_AREA)
                  if factor<1 else c for c in crops]
         _, quality, _ = E.align(*small,local=True,allow_scale=allow_scale or scaled)
-        # A unique exact caption and explicit scale are independent evidence.
-        # Slightly weaker geometry remains a proposal for the user to confirm.
-        if quality>=(.52 if scaled else .60):
-            out.append((a,b,float(quality),label,scaled))
+        confirmed_geometry = quality >= (.52 if scaled else .60)
+        if confirmed_geometry or description_match:
+            label = left if left==right else f'{left} → {right}'
+            out.append((a,b,float(quality),label,scaled,not confirmed_geometry,left,right))
+    def trim_margin(rect, used):
+        area = lambda r: max(0,r[2]-r[0])*max(0,r[3]-r[1])
+        original = area(rect)
+        for other in used:
+            if not views.overlap(rect,other):
+                continue
+            x,y,u,v = rect
+            X,Y,U,V = other
+            rect = max(((x,y,min(u,X),v),(max(x,U),y,u,v),
+                        (x,y,u,min(v,Y)),(x,max(y,V),u,v)),key=area)
+            if area(rect)<.84*original:
+                return None
+        return rect
+
     accepted=[]
-    for candidate in sorted(out,key=lambda item:-item[2]):
-        if not any(views.overlap(candidate[i],other[i]) for other in accepted for i in range(2)):
+    for candidate in sorted(out,key=lambda item:(item[5],-item[2])):
+        if candidate[5]:
+            # Remove small overlaps from the suggested margins only. These crops
+            # still require explicit confirmation before they mask sheet regions.
+            adjusted = [trim_margin(candidate[i],[p[i] for p in accepted]) for i in range(2)]
+            if None not in adjusted:
+                accepted.append((*adjusted,*candidate[2:]))
+        elif not any(views.overlap(candidate[i],other[i]) for other in accepted for i in range(2)):
             accepted.append(candidate)
-    return accepted
+    unmatched = [[k for k in captions if k not in {p[6+i] for p in accepted}]
+                 for i,captions in enumerate(caption_sets)]
+    return [p[:6] for p in accepted],unmatched
 
 
 def title_block_markers(docs, pages, images):

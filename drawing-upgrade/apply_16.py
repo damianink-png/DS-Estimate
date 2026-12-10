@@ -658,3 +658,22 @@ replace('src/App.svelte',"""    const previous=pageSuggestions;
     pageSuggestions=previous;""","""    const previous=pageSuggestions,overview=documentResults,thumbs=pageThumbs;
     await load(side,docs[side].path,page);
     pageSuggestions=previous;documentResults=overview;pageThumbs=thumbs;""")
+
+replace('bridge.py','        named=[]\n        if all(d.kind','        named,unmatched=[], [[],[]]\n        if all(d.kind')
+replace('bridge.py',"named=AD11.named_view_pairs(docs,pages,imgs,excludes,s['scale'],regions)","named,unmatched=AD11.named_view_pairs(docs,pages,imgs,excludes,s['scale'],regions)")
+replace('bridge.py','a=na+len(named),b=nb+len(named))','a=na+len(named),b=nb+len(named),unmatchedViews=unmatched)')
+replace('bridge.py',"""            found=process({'op':'detect',**page_request},scratch,render_cache=cache)['proposals'] if options.get('autoViews',True) else []""","""            detection=process({'op':'detect',**page_request},scratch,render_cache=cache) if options.get('autoViews',True) else {}
+            proposals=detection.get('proposals',[])
+            found=[p for p in proposals if len(p)<6 or not p[5]]
+            review=[p[3] for p in proposals if len(p)>=6 and p[5]]""")
+replace('bridge.py',"""names=[p[3] if len(p)>3 else '' for p in found],dpi=options.get('dpi',160))""","""names=[p[3] if len(p)>3 else '' for p in found],review=review,
+                        unmatchedViews=detection.get('unmatchedViews',[[],[]]),dpi=options.get('dpi',160))""")
+replace('src/App.svelte',"""function accept(indices=proposals.map((_,i)=>i)){""","""function accept(indices=proposals.flatMap((p,i)=>p[5]?[]:[i])){
+    if(!indices.length)return;""")
+replace('src/App.svelte',"""<button disabled={busy} onclick={()=>accept()}>Zatwierdź</button>""","""<button disabled={busy||!proposals.some(p=>!p[5])} onclick={()=>accept()}>Zatwierdź</button>""")
+replace('src/App.svelte',""" · {Math.round(p[2]*100)}%</button>""",""" · {p[5]?'Do sprawdzenia':Math.round(p[2]*100)+'%'}</button>""")
+replace('src/App.svelte',"""              {#if report.annotations.length}""","""              {#if report.review.length}<p>Propozycje do sprawdzenia: {report.review.join(', ')}.</p>{/if}
+              {#if report.unmatchedViews.some(labels=>labels.length)}
+                <p>Podpisy bez pary · A: {report.unmatchedViews[0].join(', ')||'—'} · B: {report.unmatchedViews[1].join(', ')||'—'}.</p>
+              {/if}
+              {#if report.annotations.length}""")
