@@ -1199,3 +1199,37 @@ replace('bridge.py',"""    docs,imgs=zip(*(S10.cached_render(d,s['dpi'],render_c
             prepared[key]=tuple(zip(*(render(d,s['dpi']) for d in specs)))
         docs,imgs=prepared[key]
     a,b=imgs""")
+
+replace('engine.py','    if proved is not None:return proved','''    if proved is not None:return proved
+    if not allow_scale:
+        from refine import near_exact_translation
+        verified=near_exact_translation(a,b)
+        if verified is not None:return verified''')
+replace('engine.py','    a=a.copy(); b=b.copy()\n    if manual is not None:','    if manual is not None:')
+replace('engine.py','''        aa=a.copy(); bb=b.copy()
+        for x,y,u,v in mask_a: aa[y:v,x:u]=255''','''        aa=a.copy() if mask_a else a
+        bb=b.copy() if mask_b else b
+        for x,y,u,v in mask_a: aa[y:v,x:u]=255''')
+replace('engine.py','''    ma=np.ones(a.shape,np.uint8); mb=np.ones(b.shape,np.uint8)
+    for x1,y1,x2,y2 in mask_a: ma[y1:y2,x1:x2]=0
+    for x1,y1,x2,y2 in mask_b: mb[y1:y2,x1:x2]=0
+    ia=ink(A); ib=ink(B)
+    ia &= cv2.warpAffine(ma,T,(shape[1],shape[0]),flags=cv2.INTER_NEAREST,borderValue=1); ib &= cv2.warpAffine(mb,M,(shape[1],shape[0]),flags=cv2.INTER_NEAREST,borderValue=1)''','''    ia=ink(A); ib=ink(B)
+    for regions,source,matrix,target in ((mask_a,a,T,ia),(mask_b,b,M,ib)):
+        if regions:
+            mask=np.ones(source.shape,np.uint8)
+            for x,y,u,v in regions:
+                mask[y:v,x:u]=0
+            target &= cv2.warpAffine(mask,matrix,(shape[1],shape[0]),flags=cv2.INTER_NEAREST,borderValue=1)''')
+replace('src/App.svelte','  async function compareDocument(){\n    if(documentBusy','''  let stopDocument=$state(false);
+  async function compareDocument(){
+    if(documentBusy''')
+replace('src/App.svelte','rememberSheet();documentBusy=true;', 'rememberSheet();stopDocument=false;documentBusy=true;')
+replace('src/App.svelte','      for(const [index,pair] of matches.entries()){','      for(const [index,pair] of matches.entries()){\n        if(stopDocument)break;')
+replace('src/App.svelte',"""      status=failed?`Ukończono ${matches.length-failed}/${matches.length} par. Sprawdź błędy przy arkuszach.`:`Porównano ${matches.length} par stron.`;""","""      const finished=Object.keys(documentResults).length;
+      status=stopDocument&&finished<matches.length?`Zatrzymano po ${finished} z ${matches.length} par.`
+        :failed?`Ukończono ${finished-failed}/${matches.length} par. Sprawdź błędy przy arkuszach.`:`Porównano ${matches.length} par stron.`;""")
+replace('src/App.svelte',"""      <form method="dialog"><button disabled={documentBusy}>Zamknij · Esc</button></form>""","""      {#if documentBusy}<button disabled={stopDocument} onclick={()=>stopDocument=true}>
+        {stopDocument?'Kończenie arkusza…':'Zatrzymaj po tym arkuszu'}
+      </button>{/if}
+      <form method="dialog"><button disabled={documentBusy}>Zamknij · Esc</button></form>""")

@@ -127,3 +127,41 @@ def cloud_rectangles(changes):
         x,y,w,h=[int(c[k]) for k in ('x','y','w','h')]
         boxes.append([max(0,x-5),max(0,y-5),x+w+5,y+h+5])
     return boxes
+
+
+def near_exact_translation(a, b):
+    """Propose a translation on small images, then verify exact ink overlap at full size.
+
+    Inspired by the coarse-to-fine registration in ZGmax (maxwxyz, AGPL-3.0),
+    diffcore.align_global at 4e9797d. This uses a stricter translation-only check.
+    """
+    if a.shape!=b.shape or min(a.shape)<40:
+        return None
+    aa,bb=E.ink(a),E.ink(b)
+    na,nb=cv2.countNonZero(aa),cv2.countNonZero(bb)
+    if min(na,nb)<100 or min(na,nb)/max(na,nb)<.90:
+        return None
+    h,w=a.shape
+    scale=min(1.,500/max(h,w))
+    size=tuple(max(8,round(n*scale)) for n in (w,h))
+    small=[cv2.resize(im.astype(np.float32),size,interpolation=cv2.INTER_AREA)
+           for im in (bb,aa)]
+    try:
+        (dx,dy),response=cv2.phaseCorrelate(*small)
+    except cv2.error:
+        return None
+    if not np.isfinite(dx+dy+response) or response<.4:
+        return None
+    x,y=round(dx*w/size[0]),round(dy*h/size[1])
+    if abs(x)>w*.2 or abs(y)>h*.2:
+        return None
+    # Compare overlapping slices exactly and include clipped ink in the union.
+    left,top,right,bottom=max(0,x),max(0,y),min(w,w+x),min(h,h+y)
+    support=cv2.countNonZero(cv2.bitwise_and(aa[top:bottom,left:right],
+                                           bb[top-y:bottom-y,left-x:right-x]))
+    agreement=support/(na+nb-support)
+    # In a pure addition/removal, the entire smaller drawing must match.
+    # Otherwise use the stricter symmetric threshold.
+    if agreement>=.985 or support==min(na,nb):
+        return E.shift(x,y),float(agreement),'szybkie wyrównanie · zgodność konturów'
+    return None

@@ -82,3 +82,19 @@ def test_report_filter_keeps_metadata(tmp_path):
 
 def test_invalid_filter(tmp_path):
     with pytest.raises(ValueError):process({'op':'load','settings':{'thinMm':1.}},tmp_path/'cache')
+
+
+def test_near_exact_translation_keeps_real_addition():
+    a=np.full((420,620),255,np.uint8)
+    cv2.rectangle(a,(70,70),(430,300),0,3)
+    cv2.line(a,(85,280),(250,160),0,3)
+    cv2.circle(a,(140,130),27,0,3)
+    b=a.copy()
+    cv2.circle(b,(265,115),10,0,2)
+    moved=E.warp(b,E.shift(17,-12),b.shape)
+    fit=R.near_exact_translation(a,moved)
+    assert fit is not None
+    assert np.array_equal(fit[0],E.shift(-17,12))
+    result=E.compare(a,moved,tolerance=1,min_pixels=1)
+    assert result.added>0 and result.removed==0
+    assert R.near_exact_translation(a,np.rot90(b)) is None
