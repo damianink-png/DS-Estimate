@@ -215,3 +215,35 @@ def view_transform(pair, points, allow_scale):
             raise ValueError('Punkty muszą leżeć wewnątrz zaznaczenia rzutu.')
         local.append(coords - [x, y])
     return manual_transform(*local, allow_scale)
+
+
+def view_sheet(data, cache):
+    """Render the saved alignment of each pair into one bounded contact sheet."""
+    meta = data['meta']
+    count = len(meta['pairs'])
+    if not count:
+        raise ValueError('Brak porównanych par rzutów.')
+    images = []
+    for doc, digest in zip(meta['docs'], meta['fingerprints']):
+        if fingerprint(doc['path']) != digest:
+            raise ValueError('Źródło zmieniło się od analizy. Porównaj ponownie.')
+        _, image = cached_render(doc, meta['settings']['dpi'], cache)
+        images.append(image)
+    cols = min(3, count)
+    tile_h, tile_w = 540, 760
+    sheets = [np.full((((count + cols - 1) // cols) * tile_h, cols * tile_w),
+                      235, np.uint8) for _ in images]
+    for i, result in enumerate(data['results'][1:count+1]):
+        layer = result['layer']
+        row, col = divmod(i, cols)
+        x0, y0 = col * tile_w, row * tile_h
+        h, w = layer['shape']
+        scale = min((tile_w - 24) / w, (tile_h - 45) / h, 1)
+        shape = (max(1, math.ceil(h * scale)), max(1, math.ceil(w * scale)))
+        x1, y1 = x0 + (tile_w - shape[1]) // 2, y0 + 34
+        for image, sheet, bounds, matrix in zip(images, sheets, layer['crop'], layer['matrices']):
+            x,y,u,v = bounds
+            sheet[y1:y1+shape[0],x1:x1+shape[1]] = E.warp(image[y:v,x:u], np.asarray(matrix) * scale, shape)
+            cv2.putText(sheet, f'Rzut {i+1}', (x0 + 12, y0 + 23),
+                        cv2.FONT_HERSHEY_SIMPLEX, .6, 60, 1, cv2.LINE_AA)
+    return sheets

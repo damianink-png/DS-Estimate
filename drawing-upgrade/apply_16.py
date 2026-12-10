@@ -291,3 +291,95 @@ with Path('README.md').open('a',encoding='utf-8') as f:
 - Ręczne wyrównanie pary rzutów: zaznacz obszary A i B, dodaj parę i wybierz **Punkty** przy rzucie. Wskaż po dwa odpowiadające punkty, sprawdź nakładkę i zapisz. Opcja zmiany skali jest wspólna dla porównania. Punkty par są zapisywane w sesji.
 - Wyniki porównania folderów można filtrować według statusu. Wybrany detal można otworzyć w wyrównanym widoku A/B.
 """)
+
+replace('bridge.py',"    if op=='result_layers':",'''    if op=='view_sheet':
+        a,b=S10.view_sheet(read_json(cache/'manifest.json'),cache)
+        return dict(a=png(a),b=png(b),width=a.shape[1],height=a.shape[0])
+    if op=='result_layers':''')
+
+# Normalize both directions to the same size for scale-enabled proposals.
+replace('views.py','def _shape(im):','def _shape(im,allow_scale=False):')
+replace('views.py','s=min(116/max(w,h),1.0); z=cv2.resize(m,None,fx=s,fy=s,interpolation=cv2.INTER_NEAREST);','s=116/max(w,h) if allow_scale else min(116/max(w,h),1.0); z=cv2.resize(m,(max(1,round(w*s)),max(1,round(h*s))),interpolation=cv2.INTER_NEAREST);')
+replace('views.py','    return out,w,h','    return out,w,h,cv2.distanceTransform(1-out,cv2.DIST_L2,3)')
+replace('views.py','    A,w,h=a; B,W,H=b','    A,w,h,da=a; B,W,H,db=b')
+replace('views.py','    da=cv2.distanceTransform(1-A,cv2.DIST_L2,3); db=cv2.distanceTransform(1-B,cv2.DIST_L2,3)\n','')
+replace('views.py','    B,w,h=b','    B,w,h,db=b')
+replace('views.py','h if k%2 else w,w if k%2 else h),allow_scale)','h if k%2 else w,w if k%2 else h,np.rot90(db,k)),allow_scale)')
+replace('views.py','_shape(crop(a,r))','_shape(crop(a,r),allow_scale)')
+replace('views.py','_shape(crop(b,r))','_shape(crop(b,r),allow_scale)')
+
+replace('src/App.svelte',",processFilter=$state('Wszystkie')","")
+replace('src/App.svelte',"processFilter='Wszystkie';","")
+replace('src/App.svelte',"""&&(processFilter==='Wszystkie'||(processFilter==='Do oceny'?!c.impact?.processes?.length:c.impact?.processes?.includes(processFilter)))""","")
+p=Path('src/App.svelte')
+s=p.read_text(encoding='utf-8')
+import re
+s,n=re.subn(r'  const processes=.*\n','',s);assert n==1
+s,n=re.subn(r'<label class="comment-edit">Możliwy wpływ na produkcję.*?</label>','',s);assert n==1
+s,n=re.subn(r'{#if c\.impact\?\.processes\?\.length}<small class="process-tag">.*?</small>{/if}','',s);assert n==1
+p.write_text(s,encoding='utf-8')
+
+replace('src/App.svelte',"  function reset(){",'''  function removeFile(i){
+    docs[i]=null;clearAreas();tab='Porównanie';error='';
+    status=`Usunięto rysunek ${i?'B':'A'}.`;
+  }
+  function reset(){''')
+replace('src/App.svelte',"""<span>＋</span></button>{/each}""","""<span>＋</span></button>
+      {#if d}<button class="remove-file" disabled={busy} onclick={()=>removeFile(i)}>Usuń plik {i?'B':'A'}</button>{/if}{/each}""")
+replace('src/App.svelte',"""<button class="action centered" disabled={busy} onclick={reset}>＋ Nowe porównanie</button>""","")
+replace('src/App.svelte',"""<div class="header-right">""","""<div class="header-right"><button disabled={busy||!docs.some(Boolean)} onclick={reset}>Nowe porównanie</button>""")
+replace('src/App.svelte','function clearAreas(){pendingReview=null;','function clearAreas(){pendingReview=null;proposalsHandled=false;')
+replace('src/App.svelte','let batchFilter=$state(\'\');','''let batchFilter=$state('');
+  let proposalsHandled=$state(false), allViews=$state(null), allOpen=$state(false), allMode=$state('Nakładanie');
+  async function showAllViews(){
+    await task('Przygotowywanie wszystkich rzutów…',async()=>{
+      if(!allViews)allViews=await call('view_sheet');
+      allMode='Nakładanie';allOpen=true;status='Wyświetlono wszystkie wyrównane pary.';
+    });
+  }''')
+replace('src/App.svelte','function invalidate(){detail=null;','function invalidate(){allViews=null;allOpen=false;detail=null;')
+replace('src/App.svelte',"settings.autoViews&&!pairs.length","settings.autoViews&&!proposalsHandled&&!pairs.length")
+replace('src/App.svelte',"function accept(){pairs=[...pairs,...proposals.map(p=>[p[0],p[1]])];proposals=[];selected=[null,null];invalidate();status=`Zatwierdzono pary: ${pairs.length}.`;}","""function accept(indices=proposals.map((_,i)=>i)){
+    const added=indices.map(i=>proposals[i].slice(0,2));
+    pairs=[...pairs,...added];proposals=proposals.filter((_,i)=>!indices.includes(i));
+    proposalsHandled=true;selected=[null,null];viewFocus=null;invalidate();
+    status=`Zatwierdzono pary: ${pairs.length}.`;
+  }
+  function rejectProposal(i){
+    proposals=i===null?[]:proposals.filter((_,j)=>i!==j);
+    proposalsHandled=true;viewFocus=null;
+  }""")
+replace('src/App.svelte',"""<div class="inline"><button disabled={busy} onclick={accept}>Zatwierdź</button><button disabled={busy} onclick={()=>{proposals=[];settings.autoViews=false;}}>Odrzuć</button></div>""","""<div class="inline"><button disabled={busy} onclick={()=>accept()}>Zatwierdź</button><button disabled={busy} onclick={()=>rejectProposal(null)}>Odrzuć wszystkie</button></div>
+        {#each proposals as p,i}
+          <div class="session-buttons">
+            <button disabled={busy} onclick={()=>{viewFocus=p.slice(0,2);viewFocusKey++;}}>Para {i+1} · {Math.round(p[2]*100)}%</button>
+            <button disabled={busy} onclick={()=>accept([i])}>Dodaj</button>
+            <button disabled={busy} onclick={()=>rejectProposal(i)}>Odrzuć</button>
+          </div>
+        {/each}""")
+replace('src/App.svelte','{#if viewPreview}\n  <dialog','''{#if allOpen}
+  <dialog class="source-detail view-dialog" aria-label="Wszystkie wyrównane rzuty" use:openViewDialog onclose={()=>allOpen=false}>
+    <div class="detail-toolbar">
+      <b>Wszystkie wyrównane rzuty · {pairs.length}</b>
+      <label>Widok <select bind:value={allMode}><option>Nakładanie</option><option>Obok siebie</option><option>Suwak</option></select></label>
+      {#if allMode==='Nakładanie'}<label>Przezroczystość B <input type="range" min="0" max="100" bind:value={blend}/></label>{/if}
+      <form method="dialog"><button>Zamknij · Esc</button></form>
+    </div>
+    <div class="view-preview"><CompareModes layers={allViews} mode={allMode} {blend} split={splitPos} onSplit={v=>splitPos=v} {axis}/></div>
+  </dialog>
+{/if}
+{#if viewPreview}
+  <dialog''')
+replace('src/App.svelte','<div class="view-extra">','''<div class="view-extra">
+        {#if pairs.length}<button disabled={busy} onclick={showAllViews}>Wszystkie wyrównane rzuty</button>{/if}''')
+with Path('src/style.css').open('a',encoding='utf-8') as f:
+    f.write("""
+.app input[type=range]{accent-color:var(--accent);background:transparent;padding:0}
+.app input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:4px;background:var(--line)}
+.app input[type=range]::-webkit-slider-thumb{appearance:none;width:14px;height:14px;margin-top:-4px;border:0;border-radius:50%;background:var(--accent)}
+.app input[type=range]{appearance:none;min-height:20px}
+.app input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.remove-file{align-self:flex-end;font-size:12px}
+.sidebar:not(.result-side)>*{flex-shrink:0}
+.sidebar:not(.result-side) .pair-list{max-height:180px}
+""")

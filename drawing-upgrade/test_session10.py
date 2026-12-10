@@ -134,3 +134,30 @@ def test_manual_view_preview_and_saved_comparison(tmp_path):
     bad = {**spec, 'viewPoints': [[[[0, 0], [60, 38]], [[116, 86], [133, 51]]]]}
     with pytest.raises(ValueError, match='Rzut 1:.*wewnątrz'):
         process({'op': 'compare', **bad}, tmp_path)
+
+
+def test_six_aligned_views_in_one_overlay(tmp_path):
+    a = np.full((150, 450), 255, np.uint8)
+    b = a.copy()
+    pairs = []
+    points = []
+    for i in range(6):
+        x = i * 70
+        a[25:37, x+12:x+33] = 0
+        b[66:78, x+25:x+46] = 0
+        pairs.append([[x, 12, x+55, 55], [x+4, 55, x+65, 99]])
+        points.append([[[x+12, 25], [x+32, 36]], [[x+25, 66], [x+45, 77]]])
+    paths = [tmp_path / 'a.png', tmp_path / 'b.png']
+    for path, image in zip(paths, (a, b)):
+        Image.fromarray(image).save(path)
+    process({
+        'op': 'compare', 'docs': [{'path': str(path)} for path in paths],
+        'pairs': pairs, 'viewPoints': points, 'settings': {'vector': False},
+    }, tmp_path)
+    sheet = process({'op': 'view_sheet'}, tmp_path)
+    old, new = read_png(sheet['a']), read_png(sheet['b'])
+    assert old.shape == (1080, 2280)
+    assert np.array_equal(old, new)
+    for y in (0, 540):
+        for x in (0, 760, 1520):
+            assert (old[y+34:y+540, x:x+760] == 0).any()

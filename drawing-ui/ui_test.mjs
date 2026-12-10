@@ -91,9 +91,8 @@ try{
   await comment.fill('Zmiana sprawdzona – test UI');
   await page.getByLabel('Status zmiany',{exact:true}).selectOption('checked');
   if(await comment.inputValue()!=='Zmiana sprawdzona – test UI')throw Error('Review comment lost');
-  await page.getByLabel('Proces produkcyjny',{exact:true}).selectOption('Obróbka cieplna');
-  await page.getByLabel('Proces produkcyjny',{exact:true}).selectOption('Wszystkie');
-  if(await page.getByLabel('Status zmiany',{exact:true}).inputValue()!=='checked')throw Error('Review status lost after process filter');
+  if(await page.getByLabel('Proces produkcyjny',{exact:true}).count())throw Error('Production process filter still visible');
+  if(await page.getByLabel('Status zmiany',{exact:true}).inputValue()!=='checked')throw Error('Review status was not updated');
   await page.screenshot({path:output+'/11-weryfikacja.png'});
   await page.getByRole('button',{name:'Wektory źródłowe',exact:true}).click();
   const detail=page.getByRole('dialog',{name:'Fragmenty źródłowe'});
