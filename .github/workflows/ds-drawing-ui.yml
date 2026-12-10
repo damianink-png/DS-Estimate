@@ -13,8 +13,6 @@ jobs:
   ui:
     runs-on: ubuntu-latest
     timeout-minutes: 12
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -68,11 +66,3 @@ jobs:
           name: DS-Drawing-Compare-0.16-real-Svelte-screenshots
           path: screenshots/
           if-no-files-found: warn
-      - name: Publish screenshots on a dedicated branch
-        if: success()
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add screenshots/
-          git commit -m 'Actual Svelte UI screenshots with real Python engine [skip ci]'
-          git push origin HEAD:refs/heads/ds-ui-screenshots-${{ github.run_id }}
