@@ -331,10 +331,18 @@ replace('src/App.svelte',"""<div class="header-right">""","""<div class="header-
 replace('src/App.svelte','function clearAreas(){pendingReview=null;','function clearAreas(){pendingReview=null;proposalsHandled=false;')
 replace('src/App.svelte','let batchFilter=$state(\'\');','''let batchFilter=$state('');
   let proposalsHandled=$state(false), allViews=$state(null), allOpen=$state(false), allMode=$state('Nakładanie');
+  let onlyChangedViews=$state(false);
+  let viewResults=$derived(results.slice(1,pairs.length+1).map((r,i)=>({
+    index:i+1,name:r.name,count:r.changes.length,changed:!!(r.added||r.removed)
+  })));
+  async function openViewResult(index){
+    allOpen=false;
+    await selectResult(index);
+  }
   async function showAllViews(){
     await task('Przygotowywanie wszystkich rzutów…',async()=>{
       if(!allViews)allViews=await call('view_sheet');
-      allMode='Nakładanie';allOpen=true;status='Wyświetlono wszystkie wyrównane pary.';
+      allMode='Nakładanie';onlyChangedViews=false;allOpen=true;status='Wyświetlono wszystkie wyrównane pary.';
     });
   }''')
 replace('src/App.svelte','function invalidate(){detail=null;','function invalidate(){allViews=null;allOpen=false;detail=null;')
@@ -365,6 +373,14 @@ replace('src/App.svelte','{#if viewPreview}\n  <dialog','''{#if allOpen}
       {#if allMode==='Nakładanie'}<label>Przezroczystość B <input type="range" min="0" max="100" bind:value={blend}/></label>{/if}
       <form method="dialog"><button>Zamknij · Esc</button></form>
     </div>
+    <nav class="view-result-nav" aria-label="Wyniki poszczególnych rzutów">
+      <label class="toggle"><input type="checkbox" bind:checked={onlyChangedViews}/> Tylko rzuty ze zmianami</label>
+      {#each viewResults.filter(r=>!onlyChangedViews||r.changed) as r (r.index)}
+        <button onclick={()=>openViewResult(r.index)}>{r.name} · {r.changed?`Pozycje: ${r.count}`:'Bez wykrytych różnic'}</button>
+      {:else}
+        <span>Brak rzutów ze zmianami.</span>
+      {/each}
+    </nav>
     <div class="view-preview"><CompareModes layers={allViews} mode={allMode} {blend} split={splitPos} onSplit={v=>splitPos=v} {axis}/></div>
   </dialog>
 {/if}
@@ -380,6 +396,7 @@ with Path('src/style.css').open('a',encoding='utf-8') as f:
 .app input[type=range]{appearance:none;min-height:20px}
 .app input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .remove-file{align-self:flex-end;font-size:12px}
+.view-result-nav{display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-height:24vh;overflow:auto;flex-shrink:0}
 .sidebar:not(.result-side)>*{flex-shrink:0}
 .sidebar:not(.result-side) .pair-list{max-height:180px}
 """)
